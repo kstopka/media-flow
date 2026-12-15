@@ -6,6 +6,7 @@ from ..config import config_devices, config_flows, read_config, remove_import_fl
 from ..devices.disks import device_mounts
 from ..devices.extensions import source_extensions
 from ..import_flow import ImportFlow
+from ..import_validation import validate_import
 from . import Gio, GLib, Gtk
 from .background import load_in_background
 from .device_list import list_sections
@@ -236,6 +237,40 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
 
         dialog.choose(window, None, finish_removal)
 
+    def start_import(flow: dict) -> None:
+        dialog = Gtk.Window(title=f"Import — {flow['name']}", transient_for=window, modal=True)
+        dialog.set_default_size(420, -1)
+        dialog.set_deletable(False)
+        content = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=12,
+            margin_top=16, margin_bottom=16, margin_start=16, margin_end=16,
+        )
+        dialog.set_child(content)
+        content.append(Gtk.Label(label="Walidacja urządzeń", xalign=0))
+        spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.START)
+        content.append(spinner)
+        result = Gtk.Label(xalign=0, wrap=True, selectable=True, visible=False)
+        content.append(result)
+        close = Gtk.Button(label="Zamknij", halign=Gtk.Align.END, sensitive=False)
+        close.connect("clicked", lambda button: dialog.destroy())
+        content.append(close)
+
+        def finish_validation(errors: list[str], unexpected_error: str) -> None:
+            spinner.stop()
+            spinner.set_visible(False)
+            if unexpected_error:
+                result.set_text(f"Nie udało się przeprowadzić walidacji. {unexpected_error}")
+            elif errors:
+                result.set_text("\n".join(f"• {error}" for error in errors))
+            else:
+                result.set_text("Urządzenia i katalogi są gotowe do importu.")
+            result.set_visible(True)
+            close.set_sensitive(True)
+            dialog.set_deletable(True)
+
+        dialog.present()
+        load_in_background(lambda: validate_import(path, flow), finish_validation)
+
     def refresh_flows() -> None:
         sections = list_sections(flows_view)
         try:
@@ -257,16 +292,20 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
                 margin_top=10, margin_bottom=10, margin_start=12, margin_end=12,
             )
             row.append(Gtk.Label(label=name, xalign=0, wrap=True, hexpand=True))
+            import_button = Gtk.Button(label="Import", valign=Gtk.Align.CENTER)
             edit = Gtk.Button(label="Edytuj", valign=Gtk.Align.CENTER)
             remove = Gtk.Button(label="Usuń", valign=Gtk.Align.CENTER)
             if isinstance(identifier, str) and identifier:
+                import_button.connect("clicked", lambda button, flow=flow: start_import(flow))
                 edit.connect("clicked", lambda button, flow=flow: show_form(flow))
                 remove.connect(
                     "clicked", lambda button, identifier=identifier, name=name: confirm_removal(identifier, name)
                 )
             else:
+                import_button.set_sensitive(False)
                 edit.set_sensitive(False)
                 remove.set_sensitive(False)
+            row.append(import_button)
             row.append(edit)
             row.append(remove)
             rows.append(Gtk.ListBoxRow(child=row, activatable=False))
