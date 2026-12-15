@@ -8,7 +8,7 @@ class ImportFlow:
     name: str
     source_device_id: str
     source_directory: str
-    destination_device_id: str
-    destination_directory: str
+    staging_device_id: str
+    staging_directory: str
     ignored_extensions: tuple[str, ...] = ()
     start_date: datetime | None = None

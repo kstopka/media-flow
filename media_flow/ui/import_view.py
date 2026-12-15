@@ -72,21 +72,21 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     folder_fields.append(date_fields)
     form.append(folder_fields)
 
-    destination_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, visible=False)
-    destination_fields.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-    destination_fields.append(Gtk.Label(label="Dysk archiwalny (wymagany)", xalign=0))
-    destination_picker, load_destinations = build_import_device_picker(
-        "Zmień dysk", "Brak zapisanych dysków archiwalnych.", lambda identifier: select_destination(identifier)
+    staging_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, visible=False)
+    staging_fields.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+    staging_fields.append(Gtk.Label(label="Dysk lokalny (wymagany)", xalign=0))
+    staging_picker, load_staging_disks = build_import_device_picker(
+        "Zmień dysk", "Brak zapisanych dysków lokalnych.", lambda identifier: select_staging(identifier)
     )
-    destination_fields.append(destination_picker)
-    destination_folder_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
-    destination_folder_fields.append(Gtk.Label(label="Katalog docelowy (wymagany)", xalign=0))
-    destination_label = Gtk.Label(xalign=0, wrap=True, selectable=True)
-    destination_folder_fields.append(destination_label)
-    choose_destination = Gtk.Button(label="Wybierz katalog docelowy", halign=Gtk.Align.START)
-    destination_folder_fields.append(choose_destination)
-    destination_fields.append(destination_folder_fields)
-    form.append(destination_fields)
+    staging_fields.append(staging_picker)
+    staging_folder_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, visible=False)
+    staging_folder_fields.append(Gtk.Label(label="Katalog importu (wymagany)", xalign=0))
+    staging_label = Gtk.Label(xalign=0, wrap=True, selectable=True)
+    staging_folder_fields.append(staging_label)
+    choose_staging = Gtk.Button(label="Wybierz katalog importu", halign=Gtk.Align.START)
+    staging_folder_fields.append(choose_staging)
+    staging_fields.append(staging_folder_fields)
+    form.append(staging_fields)
 
     error_label = Gtk.Label(xalign=0, wrap=True, visible=False)
     error_label.add_css_class("error")
@@ -106,8 +106,8 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
 
     source_device_id = ""
     source_directory = ""
-    destination_device_id = ""
-    destination_directory = ""
+    staging_device_id = ""
+    staging_directory = ""
     editing_id = None
     ignored_extensions: set[str] = set()
     scan_id = 0
@@ -115,7 +115,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     def update_save() -> None:
         save.set_sensitive(bool(
             name.get_text().strip() and source_device_id and source_directory
-            and destination_device_id and destination_directory
+            and staging_device_id and staging_directory
         ))
 
     def toggle_extension(check: Gtk.CheckButton, extension: str) -> None:
@@ -136,7 +136,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         current_scan = scan_id
         extension_fields.set_visible(bool(directory))
         date_fields.set_visible(bool(directory))
-        destination_fields.set_visible(bool(directory))
+        staging_fields.set_visible(bool(directory))
         child = extension_choices.get_first_child()
         while child is not None:
             extension_choices.remove(child)
@@ -170,32 +170,32 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         folder_fields.set_visible(bool(identifier))
         set_source_directory("")
 
-    def set_destination_directory(directory: str) -> None:
-        nonlocal destination_directory
-        destination_directory = directory
-        destination_label.set_text(directory or "Nie wybrano katalogu.")
+    def set_staging_directory(directory: str) -> None:
+        nonlocal staging_directory
+        staging_directory = directory
+        staging_label.set_text(directory or "Nie wybrano katalogu.")
         update_save()
 
-    def select_destination(identifier: str) -> None:
-        nonlocal destination_device_id
-        destination_device_id = identifier
-        destination_folder_fields.set_visible(bool(identifier))
-        set_destination_directory("")
+    def select_staging(identifier: str) -> None:
+        nonlocal staging_device_id
+        staging_device_id = identifier
+        staging_folder_fields.set_visible(bool(identifier))
+        set_staging_directory("")
 
     def show_error(message: str) -> None:
         error_label.set_text(message)
         error_label.set_visible(True)
 
-    def pick_folder(button: Gtk.Button, *, destination: bool = False) -> None:
+    def pick_folder(button: Gtk.Button, *, staging: bool = False) -> None:
         error_label.set_visible(False)
-        if destination:
-            identifier, directory = destination_device_id, destination_directory
-            accept, title = set_destination_directory, "Wybierz katalog docelowy"
+        if staging:
+            identifier, directory = staging_device_id, staging_directory
+            accept, title = set_staging_directory, "Wybierz katalog importu"
         else:
             identifier, directory = source_device_id, source_directory
             accept, title = set_source_directory, "Wybierz katalog źródłowy"
 
-        if not destination and identifier.startswith("adb:"):
+        if not staging and identifier.startswith("adb:"):
             choose_android_folder(
                 window, identifier.removeprefix("adb:"), directory, accept
             )
@@ -203,7 +203,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
 
         def open_picker(mounts: list[str], error: str) -> None:
             button.set_sensitive(True)
-            selected = destination_device_id if destination else source_device_id
+            selected = staging_device_id if staging else source_device_id
             if not form.get_mapped() or selected != identifier:
                 return
             if error:
@@ -288,16 +288,17 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
             show_error(f"Nie udało się odczytać urządzeń.\n{error}")
         sources = [device for device in devices if device.get("type") == "source"]
         load_sources(sources, existing.get("sourceDeviceId", "") if existing else "")
-        load_destinations([
+        saved_staging_id = existing["stagingDeviceId"] if existing is not None else ""
+        load_staging_disks([
             device for device in devices
-            if device.get("type") == "archive" and device["id"].startswith("disk:")
-        ], existing.get("destinationDeviceId", "") if existing else "")
+            if device.get("type") == "staging" and device["id"].startswith("disk:")
+        ], saved_staging_id)
         if existing is not None:
             if source_device_id:
                 saved_exclusions = tuple(existing.get("ignoredExtensions") or ())
                 set_source_directory(existing.get("sourceDirectory") or "", saved_exclusions)
-            if destination_device_id:
-                set_destination_directory(existing.get("destinationDirectory") or "")
+            if staging_device_id:
+                set_staging_directory(existing["stagingDirectory"])
             if existing.get("startDate"):
                 try:
                     start = datetime.fromisoformat(existing["startDate"])
@@ -325,7 +326,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         flow = ImportFlow(
             id=editing_id if editing_id is not None else str(uuid4()), name=name.get_text(),
             source_device_id=source_device_id, source_directory=source_directory,
-            destination_device_id=destination_device_id, destination_directory=destination_directory,
+            staging_device_id=staging_device_id, staging_directory=staging_directory,
             ignored_extensions=tuple(ignored_extensions),
             start_date=start_date,
         )
@@ -340,7 +341,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     add.connect("clicked", lambda button: show_form())
     name.connect("changed", lambda entry: update_save())
     choose_folder.connect("clicked", pick_folder)
-    choose_destination.connect("clicked", lambda button: pick_folder(button, destination=True))
+    choose_staging.connect("clicked", lambda button: pick_folder(button, staging=True))
     use_start_date.connect("toggled", lambda button: date_picker.set_visible(button.get_active()))
     cancel.connect("clicked", lambda button: view.set_visible_child_name("overview"))
     save.connect("clicked", save_flow)

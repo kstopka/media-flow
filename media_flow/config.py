@@ -80,8 +80,8 @@ def save_import_flow(path: Path, flow: ImportFlow, *, editing: bool = False) -> 
         raise ValueError("Nazwa flow jest wymagana.")
     if not flow.source_directory:
         raise ValueError("Wybierz katalog źródłowy.")
-    if not flow.destination_directory:
-        raise ValueError("Wybierz katalog docelowy.")
+    if not flow.staging_directory:
+        raise ValueError("Wybierz katalog importu.")
     config = read_config(path)
     devices = config_devices(config)
     if not any(
@@ -89,11 +89,11 @@ def save_import_flow(path: Path, flow: ImportFlow, *, editing: bool = False) -> 
         for device in devices
     ):
         raise ValueError("Wybierz zapisane źródło danych.")
-    if not flow.destination_device_id.startswith("disk:") or not any(
-        device.get("id") == flow.destination_device_id and device.get("type") == "archive"
+    if not flow.staging_device_id.startswith("disk:") or not any(
+        device.get("id") == flow.staging_device_id and device.get("type") == "staging"
         for device in devices
     ):
-        raise ValueError("Wybierz zapisany dysk archiwalny.")
+        raise ValueError("Wybierz zapisany dysk lokalny.")
     flows = config_flows(config)
     if editing:
         entry = next((item for item in flows if item.get("id") == flow.id), None)
@@ -107,8 +107,8 @@ def save_import_flow(path: Path, flow: ImportFlow, *, editing: bool = False) -> 
         "name": name,
         "sourceDeviceId": flow.source_device_id,
         "sourceDirectory": flow.source_directory,
-        "destinationDeviceId": flow.destination_device_id,
-        "destinationDirectory": flow.destination_directory,
+        "stagingDeviceId": flow.staging_device_id,
+        "stagingDirectory": flow.staging_directory,
         "ignoredExtensions": sorted(flow.ignored_extensions),
         "startDate": flow.start_date.isoformat(timespec="seconds") if flow.start_date is not None else None,
     })
