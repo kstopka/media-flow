@@ -20,6 +20,7 @@ def refresh_home(
     actions = (("Edytuj", on_edit), ("Usuń", on_remove))
     for role, heading, empty in (
         ("source", "Źródła danych", "Brak zainicjowanych źródeł danych."),
+        ("staging", "Dyski lokalne", "Brak zainicjalizowanych dysków lokalnych."),
         ("archive", "Dyski archiwalne", "Brak zainicjowanych dysków archiwalnych."),
     ):
         entries = []
@@ -28,10 +29,7 @@ def refresh_home(
                 identifier = str(item.get("id") or "")
                 name = str(item.get("orginalName") or item.get("name") or identifier)
                 display_name = str(item.get("name") or name)
-                details = identifier
-                if item.get("date"):
-                    details += f" · Od {item['date']}"
-                entries.append(Device(identifier, name, details, display_name))
+                entries.append(Device(identifier, name, identifier, display_name))
         append_device_section(sections, heading, entries, empty, actions=actions)
 
 # Funkcja wyświetlająca okno dialogowe potwierdzenia usunięcia urządzenia z konfiguracji

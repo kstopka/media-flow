@@ -4,13 +4,13 @@ Media Flow to projekt prostego programu do przenoszenia zdjęć, filmów i innyc
 
 ## Status projektu
 
-Okno otwiera się w zakładce **Główna**, która pokazuje zapisane źródła danych i dyski archiwalne. Przycisk **Edytuj** otwiera zapisane ustawienia w tym samym formularzu co inicjalizacja. Przycisk **Usuń** usuwa wpis z konfiguracji po potwierdzeniu. Zakładka **Inicjalizacja** wyświetla wykryte dyski, karty SD i telefony ADB, które jeszcze nie są zapisane. Zakładka **Config** zawiera podgląd pliku `config.json`.
+Okno otwiera się w zakładce **Główna**, która pokazuje zapisane źródła danych, dyski lokalne i dyski archiwalne. Przycisk **Edytuj** otwiera zapisane ustawienia w tym samym formularzu co inicjalizacja. Przycisk **Usuń** usuwa wpis z konfiguracji po potwierdzeniu. Zakładka **Inicjalizacja** wyświetla wykryte dyski, karty SD i telefony ADB, które jeszcze nie są zapisane. Zakładka **Config** zawiera podgląd pliku `config.json`.
 
-Kliknięcie urządzenia otwiera formularz. Możesz nadać mu własną nazwę. Wybór rodzaju (**Źródło danych** lub **Dysk archiwalny**) jest wymagany. Zapis źródła wymaga wskazania katalogu na zamontowanym dysku lub na telefonie połączonym przez ADB. Przeglądarka ADB pokazuje również pliki jako podgląd zawartości. Wybrany katalog zapisuje się w polu `sourceDirectory`. Dla źródła możesz też ustawić opcjonalną datę początkową. Zapis dodaje lub aktualizuje wpis w tablicy `devices`. Pusta nazwa przyjmuje nazwę domyślną. Dysk archiwalny i źródło bez wybranej daty mają w konfiguracji datę `null`.
+Kliknięcie urządzenia otwiera formularz z opcjonalną nazwą własną i wymaganym rodzajem urządzenia. Pusta nazwa przyjmuje nazwę domyślną. Zapis dodaje lub aktualizuje wpis w tablicy `devices`.
 
 Ustawienia są zapisywane w `~/.config/media-flow/config.json`.
 
-Po wskazaniu katalogu źródłowego formularz pokazuje rozszerzenia znalezione w nim i w podkatalogach. Domyślnie wszystkie są zaznaczone. Przy zapisie urządzenia odznaczone rozszerzenia trafiają do `ignoredExtensions` jako lista napisów bez kropki, np. `["png", "tmp"]`.
+W formularzu flow w zakładce **Import** wybierasz katalog źródłowy, rozszerzenia do pominięcia i opcjonalną datę początkową. Formularz pokazuje rozszerzenia znalezione w katalogu i jego podkatalogach. Domyślnie wszystkie są zaznaczone. Przy zapisie flow odznaczone rozszerzenia trafiają do `ignoredExtensions` jako lista napisów bez kropki, np. `["png", "tmp"]`.
 
 Program używa systemowego Pythona 3 z PyGObject i GTK 4.10 lub nowszym (pakiety `python3-gi` oraz `gir1.2-gtk-4.0` w Ubuntu). Aby otworzyć okno, uruchom polecenie w katalogu projektu.
 

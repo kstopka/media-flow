@@ -68,7 +68,7 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
             page.set_visible_child_name("devices")
             on_saved()
 
-        form = build_device_form(window, device, path, finish, lambda: page.set_visible_child_name("devices"))
+        form = build_device_form(device, path, finish, lambda: page.set_visible_child_name("devices"))
         page.add_named(form, "device-form")
         page.set_visible_child_name("device-form")
     # Funkcja otwierająca stronę główną z listą urządzeń

@@ -1,5 +1,4 @@
 import json
-from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -38,12 +37,9 @@ def config_devices(config: dict) -> list[dict]:
 
 
 # Funkcja zapisująca informacje o urządzeniu w konfiguracji
-def save_device(
-    path: Path, device: Device, name: str, role: str, date_value: date | None,
-    source_folder: str | None = None, ignored_extensions: set[str] | None = None,
-) -> None:
-    if role == "source" and not source_folder:
-        raise ValueError("Wybierz katalog źródłowy.")
+def save_device(path: Path, device: Device, name: str, role: str) -> None:
+    if role == "staging" and not device.id.startswith("disk:"):
+        raise ValueError("Wybierz lokalny dysk.")
     config = read_config(path)
     devices = config_devices(config)
     entry = next((item for item in devices if item.get("id") == device.id), None)
@@ -54,15 +50,10 @@ def save_device(
         "id": device.id,
         "name": name.strip() or device.name,
         "orginalName": device.name,
-        "date": date_value.isoformat() if role == "source" and date_value else None,
         "type": role,
     })
-    if role == "source":
-        entry["sourceDirectory"] = source_folder
-        entry["ignoredExtensions"] = sorted(ignored_extensions or ())
-    else:
-        entry.pop("sourceDirectory", None)
-        entry.pop("ignoredExtensions", None)
+    for field in ("date", "sourceDirectory", "ignoredExtensions"):
+        entry.pop(field, None)
     config["devices"] = devices
     write_config(path, config)
 
