@@ -115,7 +115,7 @@ def build_device_form(
                 check.connect("toggled", toggle_extension, extension)
                 extension_choices.append(check)
 
-        load_in_background(lambda: source_extensions(device, folder), display_extensions)
+        load_in_background(lambda: source_extensions(device.id, folder), display_extensions)
     # Funkcja obsługująca zmianę stanu przycisku wyboru rozszerzenia
     def toggle_extension(check: Gtk.CheckButton, extension: str) -> None:
         if check.get_active():

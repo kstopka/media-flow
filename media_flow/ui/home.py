@@ -4,13 +4,13 @@ from pathlib import Path
 from ..config import config_devices, read_config, remove_device
 from ..devices.model import Device
 from . import Gio, GLib, Gtk
-from .device_list import append_device_section, device_sections
+from .device_list import append_device_section, list_sections
 
 # Funkcje pomocnicze dla strony głównej aplikacji, wyświetlającej zapisane urządzenia i umożliwiającej ich edycję lub usunięcie
 def refresh_home(
     scroll: Gtk.ScrolledWindow, path: Path, on_edit: Callable[[Device], None], on_remove: Callable[[Device], None]
 ) -> None:
-    sections = device_sections(scroll)
+    sections = list_sections(scroll)
     try:
         devices = config_devices(read_config(path))
     except (OSError, ValueError) as error:

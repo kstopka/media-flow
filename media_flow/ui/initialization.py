@@ -8,19 +8,24 @@ from ..devices.disks import list_disks
 from ..devices.model import Device
 from . import Gtk
 from .background import load_in_background
-from .device_list import append_device_section, device_sections
+from .device_list import append_device_section, list_sections
 
 # Funkcje pomocnicze dla strony inicjalizacji urządzeń
 def build_devices_page(
     path: Path, on_select: Callable[[Device], None]
-) -> tuple[Gtk.ScrolledWindow, Callable[[], None]]:
-    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+) -> tuple[Gtk.Box, Callable[[], None]]:
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    refresh = Gtk.Button(label="Odśwież", halign=Gtk.Align.START, margin_top=16, margin_start=16)
+    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+    page.append(refresh)
+    page.append(scroll)
     scanning = False
     # Funkcja wyświetlająca wyniki skanowania urządzeń w widoku
     def show_results(sections: list[tuple[str, list[Device], str]], scan_error: str) -> None:
         nonlocal scanning
         scanning = False
-        results = device_sections(scroll)
+        refresh.set_sensitive(True)
+        results = list_sections(scroll)
         if scan_error:
             results.append(Gtk.Label(label=f"Nie udało się odczytać listy. {scan_error}", xalign=0, wrap=True))
             return
@@ -59,8 +64,10 @@ def build_devices_page(
         if scanning:
             return
         scanning = True
-        results = device_sections(scroll)
+        refresh.set_sensitive(False)
+        results = list_sections(scroll)
         results.append(Gtk.Label(label="Wykrywanie urządzeń…", xalign=0))
         load_in_background(discover, show_results)
 
-    return scroll, scan_devices
+    refresh.connect("clicked", lambda button: scan_devices())
+    return page, scan_devices

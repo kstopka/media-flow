@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .devices.model import Device
+from .import_flow import ImportFlow
 
 # Funkcja odczytująca konfigurację z pliku JSON i zwracająca ją jako słownik
 def read_config(path: Path) -> dict:
@@ -72,4 +73,62 @@ def remove_device(path: Path, identifier: str) -> None:
     remaining = [item for item in devices if item.get("id") != identifier]
     if len(remaining) != len(devices):
         config["devices"] = remaining
+        write_config(path, config)
+
+def config_flows(config: dict) -> list[dict]:
+    flows = config.get("flows", [])
+    if not isinstance(flows, list) or not all(isinstance(item, dict) for item in flows):
+        raise ValueError("Pole flows musi być listą obiektów.")
+    return flows
+
+
+# Funkcja dodająca lub aktualizująca import flow w konfiguracji
+def save_import_flow(path: Path, flow: ImportFlow, *, editing: bool = False) -> None:
+    name = flow.name.strip()
+    if not name:
+        raise ValueError("Nazwa flow jest wymagana.")
+    if not flow.source_directory:
+        raise ValueError("Wybierz katalog źródłowy.")
+    if not flow.destination_directory:
+        raise ValueError("Wybierz katalog docelowy.")
+    config = read_config(path)
+    devices = config_devices(config)
+    if not any(
+        device.get("id") == flow.source_device_id and device.get("type") == "source"
+        for device in devices
+    ):
+        raise ValueError("Wybierz zapisane źródło danych.")
+    if not flow.destination_device_id.startswith("disk:") or not any(
+        device.get("id") == flow.destination_device_id and device.get("type") == "archive"
+        for device in devices
+    ):
+        raise ValueError("Wybierz zapisany dysk archiwalny.")
+    flows = config_flows(config)
+    if editing:
+        entry = next((item for item in flows if item.get("id") == flow.id), None)
+        if entry is None:
+            raise ValueError("Tego flow nie ma już w konfiguracji.")
+    else:
+        entry = {}
+        flows.append(entry)
+    entry.update({
+        "id": flow.id,
+        "name": name,
+        "sourceDeviceId": flow.source_device_id,
+        "sourceDirectory": flow.source_directory,
+        "destinationDeviceId": flow.destination_device_id,
+        "destinationDirectory": flow.destination_directory,
+        "ignoredExtensions": sorted(flow.ignored_extensions),
+        "startDate": flow.start_date.isoformat(timespec="seconds") if flow.start_date is not None else None,
+    })
+    config["flows"] = flows
+    write_config(path, config)
+
+
+def remove_import_flow(path: Path, identifier: str) -> None:
+    config = read_config(path)
+    flows = config_flows(config)
+    remaining = [flow for flow in flows if flow.get("id") != identifier]
+    if len(remaining) != len(flows):
+        config["flows"] = remaining
         write_config(path, config)

@@ -10,6 +10,7 @@ from .background import load_in_background
 def choose_local_folder(
     window: Gtk.Window, mounts: list[str], initial: str | None,
     accept: Callable[[str], None], show_error: Callable[[str], None],
+    *, title: str = "Wybierz katalog źródłowy",
 ) -> None:
     if not mounts:
         show_error("Podłącz i zamontuj urządzenie przed wyborem katalogu.")
@@ -23,7 +24,7 @@ def choose_local_folder(
         if valid is not None:
             initial_folder = str(valid)
 
-    dialog = Gtk.FileDialog(title="Wybierz katalog źródłowy", accept_label="Wybierz")
+    dialog = Gtk.FileDialog(title=title, accept_label="Wybierz")
     dialog.set_initial_folder(Gio.File.new_for_path(initial_folder))
     # Funkcja obsługująca zakończenie wyboru katalogu i walidację jego lokalizacji
     def finish(dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:

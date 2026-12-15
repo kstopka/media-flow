@@ -3,8 +3,8 @@ from collections.abc import Callable
 from ..devices.model import Device
 from . import Gtk
 
-# Funkcja tworząca sekcje dla listy urządzeń w przewijalnym oknie
-def device_sections(scroll: Gtk.ScrolledWindow) -> Gtk.Box:
+# Funkcja tworząca kontener dla list w przewijalnym oknie
+def list_sections(scroll: Gtk.ScrolledWindow) -> Gtk.Box:
     sections = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     sections.set_margin_top(16)
     sections.set_margin_bottom(16)

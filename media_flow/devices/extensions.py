@@ -4,7 +4,6 @@ from pathlib import Path, PurePosixPath
 
 from .adb import list_android_files
 from .disks import device_mounts, folder_on_device
-from .model import Device
 
 # Funkcja zwracająca nazwy plików w lokalnym katalogu, rekurencyjnie przeszukując podkatalogi
 def local_file_names(folder: Path) -> Iterator[str]:
@@ -18,12 +17,12 @@ def local_file_names(folder: Path) -> Iterator[str]:
                     yield entry.name
 
 # Funkcja zwracająca listę rozszerzeń plików w katalogu źródłowym urządzenia lub lokalnym katalogu
-def source_extensions(device: Device, folder: str) -> list[str]:
-    if device.id.startswith("adb:"):
-        serial = device.id.removeprefix("adb:")
+def source_extensions(device_id: str, folder: str) -> list[str]:
+    if device_id.startswith("adb:"):
+        serial = device_id.removeprefix("adb:")
         files = list_android_files(serial, folder)
     else:
-        mounts = device_mounts(device.id)
+        mounts = device_mounts(device_id)
         local_folder = folder_on_device(Path(folder), mounts) if mounts else None
         if local_folder is None:
             raise ValueError("Katalog źródłowy jest niedostępny na tym urządzeniu.")
