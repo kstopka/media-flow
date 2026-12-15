@@ -21,12 +21,12 @@ def build_devices_page(
     page.append(scroll)
     scanning = False
     # Funkcja wyświetlająca wyniki skanowania urządzeń w widoku
-    def show_results(sections: list[tuple[str, list[Device], str]], scan_error: str) -> None:
+    def show_results(sections: list[tuple[str, list[Device], str]] | None, scan_error: str) -> None:
         nonlocal scanning
         scanning = False
         refresh.set_sensitive(True)
         results = list_sections(scroll)
-        if scan_error:
+        if sections is None:
             results.append(Gtk.Label(label=f"Nie udało się odczytać listy. {scan_error}", xalign=0, wrap=True))
             return
         try:

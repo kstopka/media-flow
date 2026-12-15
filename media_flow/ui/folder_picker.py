@@ -88,13 +88,13 @@ def choose_android_folder(
         scroll.set_child(Gtk.Label(label="Odczytywanie zawartości…", valign=Gtk.Align.START))
 
         # Funkcja wyświetlająca zawartość katalogu w widoku listy
-        def display_entries(entries: list[tuple[str, bool]], error: str) -> None:
+        def display_entries(entries: list[tuple[str, bool]] | None, error: str) -> None:
             if not dialog.get_visible():
                 return
             up.set_sensitive(folder != "/")
-            select.set_sensitive(not error)
-            if error or not entries:
-                message = f"Nie udało się odczytać katalogu.\n{error}" if error else "Ten katalog jest pusty."
+            select.set_sensitive(entries is not None)
+            if not entries:
+                message = f"Nie udało się odczytać katalogu.\n{error}" if entries is None else "Ten katalog jest pusty."
                 scroll.set_child(Gtk.Label(label=message, xalign=0, wrap=True, valign=Gtk.Align.START))
                 return
             rows = Gtk.ListBox(activate_on_single_click=True)

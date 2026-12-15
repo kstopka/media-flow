@@ -41,3 +41,29 @@ def list_android_directory(serial: str, folder: str) -> list[tuple[str, bool]]:
 def list_android_files(serial: str, folder: str) -> list[str]:
     command = f"find -H {shlex.quote(folder)} -type f -print0"
     return run_discovery("adb", "-s", serial, "shell", "-T", command, timeout=60).split("\0")
+
+
+def android_file_stats(serial: str, folder: str) -> list[tuple[str, int, int]]:
+    read_stats = '''stat -c '%Y %s' "$@" && printf '\\000' && printf '%s\\000' "$@"'''
+    command = f"find -H {shlex.quote(folder)} -type f -exec sh -c {shlex.quote(read_stats)} sh {{}} +"
+    output = run_discovery("adb", "-s", serial, "shell", "-T", command, timeout=60)
+    records = output.split("\0")
+    if records.pop():
+        raise ValueError("ADB zwróciło niepełne dane o plikach.")
+
+    files = []
+    remaining = iter(records)
+    for batch in remaining:
+        try:
+            if not batch:
+                raise ValueError
+            # Każda partia zawiera wiersze z atrybutami, a po nich ścieżki w tej samej kolejności.
+            for metadata in batch.splitlines():
+                mtime, size = map(int, metadata.split())
+                path = next(remaining)
+                if not path or size < 0:
+                    raise ValueError
+                files.append((path, mtime, size))
+        except (ValueError, StopIteration) as error:
+            raise ValueError("ADB zwróciło nieprawidłowe dane o plikach.") from error
+    return files

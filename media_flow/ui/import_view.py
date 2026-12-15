@@ -5,6 +5,7 @@ from uuid import uuid4
 from ..config import config_devices, config_flows, read_config, remove_import_flow, save_import_flow
 from ..devices.disks import device_mounts
 from ..devices.extensions import source_extensions
+from ..import_analysis import ImportAnalysis, analyze_import
 from ..import_flow import ImportFlow
 from ..import_validation import validate_import
 from . import Gio, GLib, Gtk
@@ -12,6 +13,19 @@ from .background import load_in_background
 from .device_list import list_sections
 from .folder_picker import choose_android_folder, choose_local_folder
 from .import_device_picker import build_import_device_picker
+
+
+def format_size(size: int) -> str:
+    for divisor, unit, smaller_unit in (
+        (1_000_000_000, "GB", "MB"),
+        (1_000_000, "MB", "kB"),
+        (1_000, "kB", "B"),
+    ):
+        if size >= divisor:
+            whole, remainder = divmod(size, divisor)
+            smaller = remainder // (divisor // 1_000)
+            return f"{whole} {unit} {smaller} {smaller_unit}" if smaller else f"{whole} {unit}"
+    return f"{size} B"
 
 
 def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
@@ -148,11 +162,11 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         extension_status.set_text("Wyszukiwanie rozszerzeń…")
         identifier = source_device_id
 
-        def display_extensions(extensions: list[str], error: str) -> None:
+        def display_extensions(extensions: list[str] | None, error: str) -> None:
             if current_scan != scan_id:
                 return
-            available = sorted(ignored_extensions.union(extensions))
-            if error:
+            available = sorted(ignored_extensions.union(extensions or []))
+            if extensions is None:
                 extension_status.set_text(f"Nie udało się odczytać rozszerzeń.\n{error}")
             elif not available:
                 extension_status.set_text("Brak plików z rozszerzeniami.")
@@ -202,12 +216,12 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
             )
             return
 
-        def open_picker(mounts: list[str], error: str) -> None:
+        def open_picker(mounts: list[str] | None, error: str) -> None:
             button.set_sensitive(True)
             selected = staging_device_id if staging else source_device_id
             if not form.get_mapped() or selected != identifier:
                 return
-            if error:
+            if mounts is None:
                 show_error(error)
                 return
             choose_local_folder(window, mounts, directory, accept, show_error, title=title)
@@ -246,7 +260,8 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
             margin_top=16, margin_bottom=16, margin_start=16, margin_end=16,
         )
         dialog.set_child(content)
-        content.append(Gtk.Label(label="Walidacja urządzeń", xalign=0))
+        status = Gtk.Label(label="Walidacja urządzeń", xalign=0)
+        content.append(status)
         spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.START)
         content.append(spinner)
         result = Gtk.Label(xalign=0, wrap=True, selectable=True, visible=False)
@@ -255,18 +270,40 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         close.connect("clicked", lambda button: dialog.destroy())
         content.append(close)
 
-        def finish_validation(errors: list[str], unexpected_error: str) -> None:
+        def show_result(message: str) -> None:
             spinner.stop()
             spinner.set_visible(False)
-            if unexpected_error:
-                result.set_text(f"Nie udało się przeprowadzić walidacji. {unexpected_error}")
-            elif errors:
-                result.set_text("\n".join(f"• {error}" for error in errors))
-            else:
-                result.set_text("Urządzenia i katalogi są gotowe do importu.")
+            result.set_text(message)
             result.set_visible(True)
             close.set_sensitive(True)
             dialog.set_deletable(True)
+
+        def finish_analysis(analysis: ImportAnalysis | None, error: str) -> None:
+            status.set_text("Analiza plików")
+            if analysis is None:
+                show_result(f"Nie udało się przeprowadzić analizy.\n{error}")
+                return
+
+            summary = [
+                f"Liczba plików: {analysis.file_count}",
+                f"Łączny rozmiar: {format_size(analysis.total_bytes)}",
+                f"Wolne miejsce: {format_size(analysis.free_bytes)}",
+            ]
+            if not analysis.file_count:
+                summary.append("Brak plików do importu.")
+            missing = analysis.total_bytes - analysis.free_bytes
+            if missing > 0:
+                summary.append(f"Za mało miejsca na dysku. Brakuje {format_size(missing)}.")
+            show_result("\n".join(summary))
+
+        def finish_validation(errors: list[str] | None, unexpected_error: str) -> None:
+            if errors is None:
+                show_result(f"Nie udało się przeprowadzić walidacji. {unexpected_error}")
+            elif errors:
+                show_result("\n".join(f"• {error}" for error in errors))
+            else:
+                status.set_text("Analiza plików…")
+                load_in_background(lambda: analyze_import(flow), finish_analysis)
 
         dialog.present()
         load_in_background(lambda: validate_import(path, flow), finish_validation)
