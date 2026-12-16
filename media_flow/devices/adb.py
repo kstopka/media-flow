@@ -1,4 +1,9 @@
 import shlex
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from tempfile import TemporaryFile
+from typing import BinaryIO
 
 from .commands import run_discovery
 from .model import Device
@@ -46,7 +51,7 @@ def list_android_files(serial: str, folder: str) -> list[str]:
 def android_file_stats(serial: str, folder: str) -> list[tuple[str, int, int]]:
     read_stats = '''stat -c '%Y %s' "$@" && printf '\\000' && printf '%s\\000' "$@"'''
     command = f"find -H {shlex.quote(folder)} -type f -exec sh -c {shlex.quote(read_stats)} sh {{}} +"
-    output = run_discovery("adb", "-s", serial, "shell", "-T", command, timeout=60)
+    output = run_discovery("adb", "-s", serial, "shell", "-T", command, timeout=60, preserve_paths=True)
     records = output.split("\0")
     if records.pop():
         raise ValueError("ADB zwróciło niepełne dane o plikach.")
@@ -67,3 +72,22 @@ def android_file_stats(serial: str, folder: str) -> list[tuple[str, int, int]]:
         except (ValueError, StopIteration) as error:
             raise ValueError("ADB zwróciło nieprawidłowe dane o plikach.") from error
     return files
+
+
+@contextmanager
+def open_android_file(serial: str, path: str) -> Iterator[BinaryIO]:
+    command = ["adb", "-s", serial, "shell", "-T", f"exec cat {shlex.quote(path)}"]
+    with TemporaryFile() as errors, subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors
+    ) as process:
+        assert process.stdout is not None
+        try:
+            yield process.stdout
+        except BaseException:
+            process.kill()
+            raise
+
+        if process.wait():
+            errors.seek(0)
+            message = errors.read().decode(errors="replace").strip()
+            raise OSError(message or "ADB nie ukończyło odczytu pliku.")

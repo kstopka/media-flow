@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -113,6 +114,15 @@ def save_import_flow(path: Path, flow: ImportFlow, *, editing: bool = False) -> 
         "startDate": flow.start_date.isoformat(timespec="seconds") if flow.start_date is not None else None,
     })
     config["flows"] = flows
+    write_config(path, config)
+
+
+def update_import_cutoff(path: Path, identifier: str, completed_at: datetime) -> None:
+    config = read_config(path)
+    flow = next((item for item in config_flows(config) if item.get("id") == identifier), None)
+    if flow is None:
+        raise ValueError("Tego flow nie ma już w konfiguracji.")
+    flow["startDate"] = completed_at.isoformat(timespec="seconds")
     write_config(path, config)
 
 

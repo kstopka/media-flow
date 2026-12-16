@@ -84,3 +84,9 @@ def local_files(folder: Path) -> Iterator[os.DirEntry[str]]:
                     pending.append(Path(entry.path))
                 elif entry.is_file(follow_symlinks=False):
                     yield entry
+
+
+def move_without_overwrite(source: Path, destination: Path) -> None:
+    run_discovery("mv", "-nT", "--", str(source), str(destination))
+    if source.exists():
+        raise FileExistsError(f"Ścieżka „{destination}” jest już zajęta.")

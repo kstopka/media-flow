@@ -46,7 +46,7 @@ Pierwszym etapem po prototypie okna będzie ręcznie uruchamiany import z Androi
 
 - **Python 3, PyGObject i GTK 4 na Linuksie** w prototypie okna.
 - **JSON** jako format pliku ustawień.
-- **lsblk i ADB** do wykrywania nośników i telefonów. **ExifTool** planowany na etap importu z Androida.
+- **lsblk i ADB** do wykrywania nośników i telefonów. **ExifTool** odczytuje daty z metadanych po skopiowaniu plików.
 
 ## Dokumentacja
 

@@ -2,11 +2,15 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from ..config import config_devices, config_flows, read_config, remove_import_flow, save_import_flow
+from ..config import (
+    config_devices, config_flows, read_config, remove_import_flow, save_import_flow, update_import_cutoff,
+)
 from ..devices.disks import device_mounts
 from ..devices.extensions import source_extensions
 from ..import_analysis import ImportAnalysis, analyze_import
+from ..import_copy import copy_import
 from ..import_flow import ImportFlow
+from ..import_metadata import MetadataReview, check_import_metadata
 from ..import_validation import validate_import
 from . import Gio, GLib, Gtk
 from .background import load_in_background
@@ -264,8 +268,13 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         content.append(status)
         spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.START)
         content.append(spinner)
-        result = Gtk.Label(xalign=0, wrap=True, selectable=True, visible=False)
-        content.append(result)
+        result = Gtk.Label(xalign=0, wrap=True, selectable=True, valign=Gtk.Align.START)
+        result_scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER, max_content_height=360,
+            propagate_natural_height=True, vexpand=True, visible=False,
+        )
+        result_scroll.set_child(result)
+        content.append(result_scroll)
         close = Gtk.Button(label="Zamknij", halign=Gtk.Align.END, sensitive=False)
         close.connect("clicked", lambda button: dialog.destroy())
         content.append(close)
@@ -274,7 +283,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
             spinner.stop()
             spinner.set_visible(False)
             result.set_text(message)
-            result.set_visible(True)
+            result_scroll.set_visible(True)
             close.set_sensitive(True)
             dialog.set_deletable(True)
 
@@ -284,17 +293,88 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
                 show_result(f"Nie udało się przeprowadzić analizy.\n{error}")
                 return
 
+            total_bytes = analysis.total_bytes
+            comparison_summary = []
+            if analysis.moved_to_errors:
+                comparison_summary.append(f"Przeniesiono do „errors” plików: {len(analysis.moved_to_errors)}")
+                comparison_summary.extend(f"• {file}" for file in analysis.moved_to_errors)
+            if analysis.comparison_errors:
+                comparison_summary.append(f"Problemy przy przenoszeniu do „errors”: {len(analysis.comparison_errors)}")
+                comparison_summary.extend(f"• {error}" for error in analysis.comparison_errors)
+
             summary = [
                 f"Liczba plików: {analysis.file_count}",
-                f"Łączny rozmiar: {format_size(analysis.total_bytes)}",
+                f"Łączny rozmiar: {format_size(total_bytes)}",
                 f"Wolne miejsce: {format_size(analysis.free_bytes)}",
             ]
             if not analysis.file_count:
                 summary.append("Brak plików do importu.")
-            missing = analysis.total_bytes - analysis.free_bytes
+                show_result("\n".join(summary + comparison_summary))
+                return
+            missing = total_bytes - analysis.free_bytes
             if missing > 0:
                 summary.append(f"Za mało miejsca na dysku. Brakuje {format_size(missing)}.")
-            show_result("\n".join(summary))
+                show_result("\n".join(summary + comparison_summary))
+                return
+
+            status.set_text("Kopiowanie plików…")
+            result_scroll.set_visible(True)
+            copied_summary = "\n".join([
+                f"Skopiowano {analysis.file_count} plików.",
+                f"Łączny rozmiar: {format_size(total_bytes)}",
+                *comparison_summary,
+            ])
+
+            def show_progress(count: int, copied: int, current: str) -> None:
+                result.set_text(
+                    f"{count} / {analysis.file_count} plików\n"
+                    f"{format_size(copied)} / {format_size(total_bytes)}\n{current}"
+                )
+
+            def report_progress(count: int, copied: int, current: str) -> None:
+                GLib.idle_add(show_progress, count, copied, current)
+
+            def finish_metadata(review: MetadataReview | None, error: str) -> None:
+                if review is None:
+                    status.set_text("Import zakończony z błędem")
+                    show_result(f"{copied_summary}\n\nNie udało się sprawdzić metadanych.\n{error}")
+                    return
+
+                has_errors = bool(review.errors or analysis.comparison_errors)
+                cutoff_error = ""
+                if not has_errors:
+                    try:
+                        update_import_cutoff(path, flow["id"], datetime.now().astimezone())
+                    except (OSError, ValueError) as error:
+                        cutoff_error = f"Nie udało się zapisać daty kolejnego importu.\n{error}"
+                    else:
+                        refresh_flows()
+
+                status.set_text("Import zakończony z błędem" if has_errors or cutoff_error else "Import zakończony")
+                summary = [copied_summary]
+                if review.moved:
+                    summary.append(f"Przeniesiono do „Do sprawdzenia” plików: {len(review.moved)}")
+                    summary.extend(f"• {file}" for file in review.moved)
+                if review.errors:
+                    summary.append(f"Problemy podczas sprawdzania dat: {len(review.errors)}")
+                    summary.extend(f"• {error}" for error in review.errors)
+                if not review.moved and not review.errors:
+                    summary.append("Wszystkie skopiowane pliki mają poprawną datę w metadanych.")
+                if cutoff_error:
+                    summary.append(cutoff_error)
+                show_result("\n".join(summary))
+
+            def finish_copy(_result: None, error: str) -> None:
+                if error:
+                    status.set_text("Błąd importu")
+                    show_result("\n".join([error, *comparison_summary]))
+                    return
+                status.set_text("Sprawdzanie dat plików…")
+                result.set_text(copied_summary)
+                load_in_background(lambda: check_import_metadata(analysis), finish_metadata)
+
+            show_progress(0, 0, analysis.files[0].destination.name)
+            load_in_background(lambda: copy_import(flow, analysis, report_progress), finish_copy)
 
         def finish_validation(errors: list[str] | None, unexpected_error: str) -> None:
             if errors is None:
