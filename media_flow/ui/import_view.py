@@ -8,7 +8,7 @@ from ..config import (
 from ..devices.disks import device_mounts
 from ..devices.extensions import source_extensions
 from ..import_analysis import ImportAnalysis, analyze_import
-from ..import_copy import copy_import
+from ..import_copy import copy_import, sync_import_destination
 from ..import_flow import ImportFlow
 from ..import_metadata import MetadataReview, check_import_metadata
 from ..import_validation import validate_import
@@ -307,7 +307,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
                 f"Łączny rozmiar: {format_size(total_bytes)}",
                 f"Wolne miejsce: {format_size(analysis.free_bytes)}",
             ]
-            if not analysis.file_count:
+            if not analysis.files and not analysis.existing_copies:
                 summary.append("Brak plików do importu.")
                 show_result("\n".join(summary + comparison_summary))
                 return
@@ -317,7 +317,6 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
                 show_result("\n".join(summary + comparison_summary))
                 return
 
-            status.set_text("Kopiowanie plików…")
             result_scroll.set_visible(True)
             copied_summary = "\n".join([
                 f"Skopiowano {analysis.file_count} plików.",
@@ -340,17 +339,6 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
                     show_result(f"{copied_summary}\n\nNie udało się sprawdzić metadanych.\n{error}")
                     return
 
-                has_errors = bool(review.errors or analysis.comparison_errors)
-                cutoff_error = ""
-                if not has_errors:
-                    try:
-                        update_import_cutoff(path, flow["id"], datetime.now().astimezone())
-                    except (OSError, ValueError) as error:
-                        cutoff_error = f"Nie udało się zapisać daty kolejnego importu.\n{error}"
-                    else:
-                        refresh_flows()
-
-                status.set_text("Import zakończony z błędem" if has_errors or cutoff_error else "Import zakończony")
                 summary = [copied_summary]
                 if review.moved:
                     summary.append(f"Przeniesiono do „Do sprawdzenia” plików: {len(review.moved)}")
@@ -359,20 +347,49 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
                     summary.append(f"Problemy podczas sprawdzania dat: {len(review.errors)}")
                     summary.extend(f"• {error}" for error in review.errors)
                 if not review.moved and not review.errors:
-                    summary.append("Wszystkie skopiowane pliki mają poprawną datę w metadanych.")
-                if cutoff_error:
-                    summary.append(cutoff_error)
-                show_result("\n".join(summary))
+                    summary.append("Wszystkie sprawdzone pliki mają poprawną datę w metadanych.")
+                if review.errors or analysis.comparison_errors:
+                    status.set_text("Import zakończony z błędem")
+                    show_result("\n".join(summary))
+                    return
+
+                def finish_sync(_result: None, sync_error: str) -> None:
+                    final_error = ""
+                    if sync_error:
+                        final_error = f"Nie udało się zsynchronizować dysku.\n{sync_error}"
+                    else:
+                        try:
+                            update_import_cutoff(path, flow["id"], analysis.started_at)
+                        except (OSError, ValueError) as error:
+                            final_error = f"Nie udało się zapisać daty kolejnego importu.\n{error}"
+                        else:
+                            refresh_flows()
+
+                    if final_error:
+                        summary.append(final_error)
+                    status.set_text("Import zakończony z błędem" if final_error else "Import zakończony")
+                    show_result("\n".join(summary))
+
+                status.set_text("Zapisywanie na dysk…")
+                load_in_background(lambda: sync_import_destination(flow, analysis), finish_sync)
+
+            def start_metadata_review() -> None:
+                status.set_text("Sprawdzanie dat plików…")
+                result.set_text(copied_summary)
+                load_in_background(lambda: check_import_metadata(analysis), finish_metadata)
 
             def finish_copy(_result: None, error: str) -> None:
                 if error:
                     status.set_text("Błąd importu")
                     show_result("\n".join([error, *comparison_summary]))
                     return
-                status.set_text("Sprawdzanie dat plików…")
-                result.set_text(copied_summary)
-                load_in_background(lambda: check_import_metadata(analysis), finish_metadata)
+                start_metadata_review()
 
+            if not analysis.files:
+                start_metadata_review()
+                return
+
+            status.set_text("Kopiowanie plików…")
             show_progress(0, 0, analysis.files[0].destination.name)
             load_in_background(lambda: copy_import(flow, analysis, report_progress), finish_copy)
 

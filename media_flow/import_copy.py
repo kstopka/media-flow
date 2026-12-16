@@ -5,6 +5,7 @@ from shutil import disk_usage
 from time import monotonic
 
 from .devices.adb import open_android_file
+from .devices.commands import run_discovery
 from .devices.disks import device_mounts, folder_on_device
 from .import_analysis import ImportAnalysis, ImportFile, destination_exists
 
@@ -38,6 +39,18 @@ def _copy_file(file: ImportFile, source_id: str, progress: Callable[[int], None]
             file.destination.unlink(missing_ok=True)
 
 
+def _mounted_staging(flow: dict, analysis: ImportAnalysis) -> Path:
+    staging = folder_on_device(analysis.staging, device_mounts(flow["stagingDeviceId"]))
+    if staging is None or staging != analysis.staging or staging.stat().st_dev != analysis.staging_device:
+        raise ValueError("Katalog importu jest niedostępny na wybranym dysku lokalnym.")
+    return staging
+
+
+def sync_import_destination(flow: dict, analysis: ImportAnalysis) -> None:
+    staging = _mounted_staging(flow, analysis)
+    run_discovery("sync", "-f", "--", str(staging), timeout=None)
+
+
 def copy_import(
     flow: dict,
     analysis: ImportAnalysis,
@@ -46,9 +59,7 @@ def copy_import(
     if not analysis.files:
         return
 
-    staging = folder_on_device(analysis.staging, device_mounts(flow["stagingDeviceId"]))
-    if staging is None or staging != analysis.staging or staging.stat().st_dev != analysis.staging_device:
-        raise ValueError("Katalog importu jest niedostępny na wybranym dysku lokalnym.")
+    staging = _mounted_staging(flow, analysis)
     missing = analysis.total_bytes - disk_usage(staging).free
     if missing > 0:
         raise ValueError(f"Za mało miejsca na dysku. Brakuje {missing} B.")

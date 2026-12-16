@@ -12,6 +12,13 @@ from .devices.adb import android_file_stats
 from .devices.disks import device_mounts, folder_on_device, local_files, move_without_overwrite
 
 
+REVIEW_DIRECTORY = "Do sprawdzenia"
+
+
+def review_path(path: Path) -> Path:
+    return path.parent / REVIEW_DIRECTORY / path.name
+
+
 @dataclass(frozen=True)
 class ImportFile:
     source: str
@@ -23,11 +30,13 @@ class ImportFile:
 @dataclass(frozen=True)
 class ImportAnalysis:
     files: list[ImportFile]
+    existing_copies: list[Path]
     staging: Path
     staging_device: int
     free_bytes: int
     moved_to_errors: list[str]
     comparison_errors: list[str]
+    started_at: datetime
 
     @property
     def file_count(self) -> int:
@@ -90,8 +99,9 @@ def _copy_differences(file: ImportFile, existing: os.stat_result) -> list[str]:
     return differences
 
 
-def _move_to_errors(path: Path, staging: Path, staging_device: int, reserved: set[Path]) -> Path:
-    folder = path.parent / "errors"
+def _move_to_errors(
+    path: Path, folder: Path, staging: Path, staging_device: int, reserved: set[Path]
+) -> Path:
     if folder in reserved:
         raise ValueError(f"Ścieżka „{folder}” jest zarezerwowana dla pliku źródłowego.")
     destination = folder / path.name
@@ -105,6 +115,7 @@ def _move_to_errors(path: Path, staging: Path, staging_device: int, reserved: se
 
 
 def analyze_import(flow: dict) -> ImportAnalysis:
+    started_at = datetime.now().astimezone()
     source_id = flow["sourceDeviceId"]
     source_directory = flow["sourceDirectory"]
     start_date = flow.get("startDate")
@@ -128,9 +139,7 @@ def analyze_import(flow: dict) -> ImportAnalysis:
         source_root = local_source
         files = _local_file_stats(local_source)
 
-    selected = []
-    mismatches = []
-    reserved = set()
+    candidates = []
     for name, mtime, size in files:
         source = PurePosixPath(name)
         if cutoff is not None and mtime < cutoff:
@@ -140,35 +149,64 @@ def analyze_import(flow: dict) -> ImportAnalysis:
         relative = source.relative_to(source_root)
         if not relative.parts or ".." in relative.parts:
             raise ValueError(f"Nieprawidłowa ścieżka źródłowa „{name}”.")
-        destination = staging / relative
-        reserved.add(destination)
-        file = ImportFile(name, destination, mtime, size)
-        existing = _destination_stat(staging, destination, staging_device)
-        if existing is None:
+        candidates.append(ImportFile(name, staging / relative, mtime, size))
+
+    reserved = {file.destination for file in candidates}
+    selected = []
+    existing_copies = []
+    mismatches = []
+    for file in candidates:
+        reviewed = review_path(file.destination)
+        locations = (file.destination,) if reviewed in reserved else (file.destination, reviewed)
+        matches = []
+        differing_copies = []
+        for location in locations:
+            existing = _destination_stat(staging, location, staging_device)
+            if existing is None:
+                continue
+            differences = _copy_differences(file, existing)
+            if differences:
+                differing_copies.append((location, " oraz ".join(differences)))
+            else:
+                matches.append(location)
+        if differing_copies:
+            mismatches.append((file, differing_copies, not matches))
+        elif not matches:
             selected.append(file)
-        elif differences := _copy_differences(file, existing):
-            mismatches.append((file, " oraz ".join(differences)))
+        if matches == [file.destination]:
+            existing_copies.append(file.destination)
 
     if local_source is not None and folder_on_device(local_source, device_mounts(source_id)) is None:
         raise ValueError("Katalog źródłowy jest niedostępny na wybranym urządzeniu.")
     if staging.stat().st_dev != staging_device:
         raise ValueError("Katalog importu jest niedostępny na wybranym dysku lokalnym.")
 
+    planned = selected + [file for file, _, needs_copy in mismatches if needs_copy]
+    free_bytes = disk_usage(staging).free
+    if sum(file.size for file in planned) > free_bytes:
+        return ImportAnalysis(planned, existing_copies, staging, staging_device, free_bytes, [], [], started_at)
+
     moved_to_errors = []
     comparison_errors = []
-    for file, differences in mismatches:
-        relative = file.destination.relative_to(staging)
-        try:
-            moved = _move_to_errors(file.destination, staging, staging_device, reserved)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            detail = (error.stderr or "").strip() if isinstance(error, subprocess.CalledProcessError) else ""
-            comparison_errors.append(f"{relative} — {differences}. Nie udało się przenieść kopii. {detail or error}")
-        else:
+    for file, differing_copies, needs_copy in mismatches:
+        errors_before = len(comparison_errors)
+        for existing_path, differences in differing_copies:
+            relative = existing_path.relative_to(staging)
+            try:
+                moved = _move_to_errors(
+                    existing_path, file.destination.parent / "errors", staging, staging_device, reserved,
+                )
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                detail = (error.stderr or "").strip() if isinstance(error, subprocess.CalledProcessError) else ""
+                comparison_errors.append(f"{relative} — {differences}. Nie udało się przenieść kopii. {detail or error}")
+            else:
+                moved_to_errors.append(f"{relative} → {moved.relative_to(staging)} — {differences}")
+        if needs_copy and len(comparison_errors) == errors_before:
             selected.append(file)
-            moved_to_errors.append(f"{relative} → {moved.relative_to(staging)} — {differences}")
 
     # Przy ponowieniu wcześniej skopiowane pliki mają mtime nie większe niż pliki pozostałe na liście.
     selected.sort(key=lambda file: file.mtime)
     return ImportAnalysis(
-        selected, staging, staging_device, disk_usage(staging).free, moved_to_errors, comparison_errors
+        selected, existing_copies, staging, staging_device, disk_usage(staging).free,
+        moved_to_errors, comparison_errors, started_at,
     )

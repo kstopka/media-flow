@@ -6,10 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .devices.disks import move_without_overwrite
-from .import_analysis import ImportAnalysis, destination_exists
-
-
-REVIEW_DIRECTORY = "Do sprawdzenia"
+from .import_analysis import REVIEW_DIRECTORY, ImportAnalysis, destination_exists, review_path
 
 
 @dataclass
@@ -57,7 +54,7 @@ def _valid_date(value: object) -> bool:
 
 
 def check_import_metadata(analysis: ImportAnalysis) -> MetadataReview:
-    paths = [file.destination for file in analysis.files]
+    paths = [file.destination for file in analysis.files] + analysis.existing_copies
     metadata = _read_metadata(paths)
     review = MetadataReview(moved=[], errors=[])
     for path in paths:
@@ -75,7 +72,7 @@ def check_import_metadata(analysis: ImportAnalysis) -> MetadataReview:
         if path.suffix.casefold() in {".mp4", ".mov"} and _valid_date(record.get("QuickTime:CreateDate")):
             continue
 
-        destination = path.parent / REVIEW_DIRECTORY / path.name
+        destination = review_path(path)
         try:
             if not destination_exists(analysis.staging, path, analysis.staging_device):
                 raise FileNotFoundError("Brakuje skopiowanego pliku.")

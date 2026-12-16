@@ -117,12 +117,12 @@ def save_import_flow(path: Path, flow: ImportFlow, *, editing: bool = False) -> 
     write_config(path, config)
 
 
-def update_import_cutoff(path: Path, identifier: str, completed_at: datetime) -> None:
+def update_import_cutoff(path: Path, identifier: str, cutoff: datetime) -> None:
     config = read_config(path)
     flow = next((item for item in config_flows(config) if item.get("id") == identifier), None)
     if flow is None:
         raise ValueError("Tego flow nie ma już w konfiguracji.")
-    flow["startDate"] = completed_at.isoformat(timespec="seconds")
+    flow["startDate"] = cutoff.isoformat(timespec="seconds")
     write_config(path, config)
 
 
