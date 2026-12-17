@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .archive_flow import ArchiveFlow
 from .devices.model import Device
 from .import_flow import ImportFlow
 from .sort_flow import SortFlow
@@ -180,4 +181,59 @@ def remove_sort_flow(path: Path, identifier: str) -> None:
     remaining = [item for item in flows if item.get("id") != identifier]
     if len(remaining) != len(flows):
         config["sortFlows"] = remaining
+        write_config(path, config)
+
+
+def config_archive_flows(config: dict) -> list[dict]:
+    flows = config.get("archiveFlows", [])
+    if not isinstance(flows, list) or not all(isinstance(item, dict) for item in flows):
+        raise ValueError("Pole archiveFlows musi być listą obiektów.")
+    return flows
+
+
+def save_archive_flow(path: Path, flow: ArchiveFlow, *, editing: bool = False) -> None:
+    name = flow.name.strip()
+    if not name or not flow.source.directory:
+        raise ValueError("Podaj nazwę i wybierz katalog na dysku lokalnym.")
+    if not 1 <= len(flow.destinations) <= 2 or any(not item.directory for item in flow.destinations):
+        raise ValueError("Wybierz katalog dla każdego z jednego lub dwóch dysków archiwalnych.")
+    archive_ids = {item.device_id for item in flow.destinations}
+    if len(archive_ids) != len(flow.destinations):
+        raise ValueError("Wybierz dwa różne dyski archiwalne.")
+
+    config = read_config(path)
+    disk_types = {
+        item["id"]: item.get("type") for item in config_devices(config)
+        if isinstance(item.get("id"), str) and item["id"].startswith("disk:")
+    }
+    if disk_types.get(flow.source.device_id) != "staging":
+        raise ValueError("Wybierz zapisany dysk lokalny.")
+    if any(disk_types.get(identifier) != "archive" for identifier in archive_ids):
+        raise ValueError("Wybierz zapisane dyski archiwalne.")
+
+    flows = config_archive_flows(config)
+    if editing:
+        entry = next((item for item in flows if item.get("id") == flow.id), None)
+        if entry is None:
+            raise ValueError("Tego archiwum nie ma już w konfiguracji.")
+    else:
+        entry = {}
+        flows.append(entry)
+    entry.update({
+        "id": flow.id,
+        "name": name,
+        "sourceDeviceId": flow.source.device_id,
+        "sourceDirectory": flow.source.directory,
+        "destinations": [{"deviceId": item.device_id, "directory": item.directory} for item in flow.destinations],
+    })
+    config["archiveFlows"] = flows
+    write_config(path, config)
+
+
+def remove_archive_flow(path: Path, identifier: str) -> None:
+    config = read_config(path)
+    flows = config_archive_flows(config)
+    remaining = [item for item in flows if item.get("id") != identifier]
+    if len(remaining) != len(flows):
+        config["archiveFlows"] = remaining
         write_config(path, config)
