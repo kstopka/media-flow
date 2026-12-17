@@ -1,8 +1,10 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from ..devices.availability import available_device_ids
 from ..devices.model import Device
-from . import Gdk, Gtk
+from . import Gdk, GLib, Gtk
+from .background import load_in_background
 from .config_view import build_config_view
 from .device_form import build_device_form
 from .home import confirm_removal, refresh_home
@@ -35,6 +37,12 @@ def size_window_for_monitor(window: Gtk.ApplicationWindow) -> None:
 # Funkcja budująca główne okno aplikacji Media Flow
 def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWindow:
     window = Gtk.ApplicationWindow(application=application, title="Media Flow")
+    styles = Gtk.CssProvider()
+    styles.load_from_data(b"""
+        row.device-available, row.device-available:hover { background-color: rgba(57, 162, 85, 0.18); }
+        label.device-available { background-color: rgba(57, 162, 85, 0.18); border-radius: 6px; padding: 4px 8px; }
+    """)
+    Gtk.StyleContext.add_provider_for_display(window.get_display(), styles, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     window.set_default_size(600, 400)
     window.connect_after("realize", size_window_for_monitor)
     layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -53,7 +61,7 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     home_devices = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
     home.add_named(home_devices, "devices")
     initialization = Gtk.Stack()
-    import_view = build_import_view(window, path)
+    import_view, update_import_availability = build_import_view(window, path)
     sorting_view = build_sorting_view(window, path)
     config_view, refresh_config = build_config_view(path)
     stack.add_titled(home, "home", "Główna")
@@ -83,9 +91,41 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
         path, lambda device: show_device_form(initialization, device, open_home)
     )
     initialization.add_named(devices_page, "devices")
+    available_ids: set[str] = set()
+    availability_pending = False
+    availability_timer = 0
+
+    def finish_availability(identifiers: set[str] | None, _error: str) -> None:
+        nonlocal available_ids, availability_pending
+        availability_pending = False
+        if identifiers is None or identifiers == available_ids or not window.get_mapped():
+            return
+        available_ids = identifiers
+        if home.get_visible_child_name() == "devices":
+            render_home()
+        update_import_availability(available_ids)
+
+    def scan_availability() -> bool:
+        nonlocal availability_pending
+        if not availability_pending and stack.get_visible_child_name() in {"home", "import"}:
+            availability_pending = True
+            load_in_background(available_device_ids, finish_availability)
+        return GLib.SOURCE_CONTINUE
+
+    def start_availability(_window: Gtk.Window) -> None:
+        nonlocal availability_timer
+        scan_availability()
+        availability_timer = GLib.timeout_add_seconds(4, scan_availability)
+
+    def stop_availability(_window: Gtk.Window) -> None:
+        nonlocal availability_timer
+        if availability_timer:
+            GLib.source_remove(availability_timer)
+            availability_timer = 0
+
     # Funkcja renderująca stronę główną z listą urządzeń
     def render_home() -> None:
-        refresh_home(home_devices, path, edit_device, request_removal)
+        refresh_home(home_devices, path, edit_device, request_removal, available_ids)
     # Funkcja obsługująca żądanie usunięcia urządzenia z poziomu strony głównej
     def edit_device(device: Device) -> None:
         show_device_form(home, device, render_home)
@@ -95,6 +135,8 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     # Funkcja odświeżająca zawartość aktywnej zakładki w stosie
     def refresh_tab(stack: Gtk.Stack, prop) -> None:
         active = stack.get_visible_child_name()
+        if active in {"home", "import"} and window.get_mapped():
+            scan_availability()
         if active == "home" and home.get_visible_child_name() == "devices":
             render_home()
         elif active == "config":
@@ -104,4 +146,6 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     # Inicjalne renderowanie strony głównej i połączenie sygnału zmiany widocznej zakładki
     render_home()
     stack.connect("notify::visible-child-name", refresh_tab)
+    window.connect("map", start_availability)
+    window.connect("unmap", stop_availability)
     return window

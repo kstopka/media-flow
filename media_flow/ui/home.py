@@ -8,7 +8,8 @@ from .device_list import append_device_section, list_sections
 
 # Funkcje pomocnicze dla strony głównej aplikacji, wyświetlającej zapisane urządzenia i umożliwiającej ich edycję lub usunięcie
 def refresh_home(
-    scroll: Gtk.ScrolledWindow, path: Path, on_edit: Callable[[Device], None], on_remove: Callable[[Device], None]
+    scroll: Gtk.ScrolledWindow, path: Path, on_edit: Callable[[Device], None], on_remove: Callable[[Device], None],
+    available_ids: set[str],
 ) -> None:
     sections = list_sections(scroll)
     try:
@@ -30,7 +31,7 @@ def refresh_home(
                 name = str(item.get("orginalName") or item.get("name") or identifier)
                 display_name = str(item.get("name") or name)
                 entries.append(Device(identifier, name, identifier, display_name))
-        append_device_section(sections, heading, entries, empty, actions=actions)
+        append_device_section(sections, heading, entries, empty, actions=actions, available_ids=available_ids)
 
 # Funkcja wyświetlająca okno dialogowe potwierdzenia usunięcia urządzenia z konfiguracji
 def confirm_removal(window: Gtk.Window, path: Path, device: Device, on_removed: Callable[[], None]) -> None:

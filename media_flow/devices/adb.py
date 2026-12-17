@@ -9,7 +9,7 @@ from .commands import run_discovery
 from .model import Device
 
 # Funkcja zwracająca listę podłączonych telefonów Android jako obiekty Device
-def list_phones() -> list[Device]:
+def list_phones(*, ready_only: bool = False) -> list[Device]:
     output = run_discovery("adb", "devices", "-l")
     statuses = {
         "device": "Połączony",
@@ -25,6 +25,8 @@ def list_phones() -> list[Device]:
         serial, state, *attributes = fields
         if state == "no" and attributes[:1] == ["permissions"]:
             state = "no permissions"
+        if ready_only and state != "device":
+            continue
         model = next((value[6:] for value in attributes if value.startswith("model:")), "")
         name = model.replace("_", " ") or serial
         phones.append(Device(f"adb:{serial}", name, f"{serial} · {statuses.get(state, state)}"))

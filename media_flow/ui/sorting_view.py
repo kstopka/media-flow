@@ -162,7 +162,7 @@ def _build_sorting_form(
         button.set_sensitive(False)
         load_in_background(lambda: device_mounts(identifier), open_picker)
 
-    picker, load_disks = build_import_device_picker("Zmień dysk", "Brak zapisanych dysków lokalnych.", select_disk)
+    picker, load_disks, _ = build_import_device_picker("Zmień dysk", "Brak zapisanych dysków lokalnych.", select_disk)
     form.append(picker)
     form.append(folders)
     for key, label, title in (

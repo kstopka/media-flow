@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -14,7 +15,7 @@ from ..import_metadata import MetadataReview, check_import_metadata
 from ..import_validation import validate_import
 from . import Gio, GLib, Gtk
 from .background import load_in_background
-from .device_list import list_sections
+from .device_list import highlight_available, list_sections
 from .folder_picker import choose_android_folder, choose_local_folder
 from .import_device_picker import build_import_device_picker
 
@@ -32,7 +33,7 @@ def format_size(size: int) -> str:
     return f"{size} B"
 
 
-def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
+def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callable[[set[str]], None]]:
     view = Gtk.Stack()
     overview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     add = Gtk.Button(label="Dodaj", halign=Gtk.Align.START, margin_top=16, margin_start=16)
@@ -41,6 +42,8 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     flows_view = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
     overview.append(flows_view)
     view.add_named(overview, "overview")
+    available_ids: set[str] = set()
+    flow_rows: list[tuple[Gtk.ListBoxRow, str, str]] = []
 
     form = Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL,
@@ -55,7 +58,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     form.append(name)
     form.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
     form.append(Gtk.Label(label="Źródło danych (wymagane)", xalign=0))
-    source_picker, load_sources = build_import_device_picker(
+    source_picker, load_sources, highlight_sources = build_import_device_picker(
         "Zmień źródło", "Brak zapisanych źródeł danych.", lambda identifier: select_source(identifier)
     )
     form.append(source_picker)
@@ -94,7 +97,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     staging_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, visible=False)
     staging_fields.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
     staging_fields.append(Gtk.Label(label="Dysk lokalny (wymagany)", xalign=0))
-    staging_picker, load_staging_disks = build_import_device_picker(
+    staging_picker, load_staging_disks, highlight_staging_disks = build_import_device_picker(
         "Zmień dysk", "Brak zapisanych dysków lokalnych.", lambda identifier: select_staging(identifier)
     )
     staging_fields.append(staging_picker)
@@ -406,6 +409,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         load_in_background(lambda: validate_import(path, flow), finish_validation)
 
     def refresh_flows() -> None:
+        flow_rows.clear()
         sections = list_sections(flows_view)
         try:
             flows = config_flows(read_config(path))
@@ -442,8 +446,21 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
             row.append(import_button)
             row.append(edit)
             row.append(remove)
-            rows.append(Gtk.ListBoxRow(child=row, activatable=False))
+            item = Gtk.ListBoxRow(child=row, activatable=False)
+            source_id = flow.get("sourceDeviceId", "")
+            staging_id = flow.get("stagingDeviceId", "")
+            flow_rows.append((item, source_id, staging_id))
+            highlight_available(item, source_id in available_ids and staging_id in available_ids)
+            rows.append(item)
         sections.append(rows)
+
+    def update_availability(identifiers: set[str]) -> None:
+        nonlocal available_ids
+        available_ids = identifiers
+        for row, source_id, staging_id in flow_rows:
+            highlight_available(row, source_id in available_ids and staging_id in available_ids)
+        highlight_sources(available_ids)
+        highlight_staging_disks(available_ids)
 
     def show_form(existing: dict | None = None) -> None:
         nonlocal editing_id
@@ -519,4 +536,4 @@ def build_import_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     cancel.connect("clicked", lambda button: view.set_visible_child_name("overview"))
     save.connect("clicked", save_flow)
     refresh_flows()
-    return view
+    return view, update_availability
