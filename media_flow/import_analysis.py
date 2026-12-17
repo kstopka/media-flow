@@ -54,7 +54,7 @@ def _local_file_stats(folder: Path) -> Iterator[tuple[str, int, int]]:
             yield entry.path, metadata.st_mtime_ns // 1_000_000_000, metadata.st_size
 
 
-def _destination_stat(
+def destination_stat(
     staging: Path, destination: Path, staging_device: int, *, create_parents: bool = False
 ) -> os.stat_result | None:
     parent = staging
@@ -84,7 +84,7 @@ def _destination_stat(
 def destination_exists(
     staging: Path, destination: Path, staging_device: int, *, create_parents: bool = False
 ) -> bool:
-    return _destination_stat(staging, destination, staging_device, create_parents=create_parents) is not None
+    return destination_stat(staging, destination, staging_device, create_parents=create_parents) is not None
 
 
 def _copy_differences(file: ImportFile, existing: os.stat_result) -> list[str]:
@@ -99,7 +99,7 @@ def _copy_differences(file: ImportFile, existing: os.stat_result) -> list[str]:
     return differences
 
 
-def _move_to_errors(
+def move_to_errors(
     path: Path, folder: Path, staging: Path, staging_device: int, reserved: set[Path]
 ) -> Path:
     if folder in reserved:
@@ -161,7 +161,7 @@ def analyze_import(flow: dict) -> ImportAnalysis:
         matches = []
         differing_copies = []
         for location in locations:
-            existing = _destination_stat(staging, location, staging_device)
+            existing = destination_stat(staging, location, staging_device)
             if existing is None:
                 continue
             differences = _copy_differences(file, existing)
@@ -193,7 +193,7 @@ def analyze_import(flow: dict) -> ImportAnalysis:
         for existing_path, differences in differing_copies:
             relative = existing_path.relative_to(staging)
             try:
-                moved = _move_to_errors(
+                moved = move_to_errors(
                     existing_path, file.destination.parent / "errors", staging, staging_device, reserved,
                 )
             except (OSError, ValueError, subprocess.SubprocessError) as error:
