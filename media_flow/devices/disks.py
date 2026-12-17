@@ -1,7 +1,7 @@
 import json
 import os
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from .commands import run_discovery
@@ -75,13 +75,15 @@ def folder_on_device(folder: Path, mounts: list[str]) -> Path | None:
     return None
 
 
-def local_files(folder: Path) -> Iterator[os.DirEntry[str]]:
+def local_files(folder: Path, *, skip_directory: Callable[[Path], bool] | None = None) -> Iterator[os.DirEntry[str]]:
     pending = [folder]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
-                    pending.append(Path(entry.path))
+                    child = Path(entry.path)
+                    if skip_directory is None or not skip_directory(child):
+                        pending.append(child)
                 elif entry.is_file(follow_symlinks=False):
                     yield entry
 

@@ -5,6 +5,7 @@ from tempfile import NamedTemporaryFile
 
 from .devices.model import Device
 from .import_flow import ImportFlow
+from .sort_flow import SortFlow
 
 # Funkcja odczytująca konfigurację z pliku JSON i zwracająca ją jako słownik
 def read_config(path: Path) -> dict:
@@ -132,4 +133,51 @@ def remove_import_flow(path: Path, identifier: str) -> None:
     remaining = [flow for flow in flows if flow.get("id") != identifier]
     if len(remaining) != len(flows):
         config["flows"] = remaining
+        write_config(path, config)
+
+
+def config_sort_flows(config: dict) -> list[dict]:
+    flows = config.get("sortFlows", [])
+    if not isinstance(flows, list) or not all(isinstance(item, dict) for item in flows):
+        raise ValueError("Pole sortFlows musi być listą obiektów.")
+    return flows
+
+
+def save_sort_flow(path: Path, flow: SortFlow, *, editing: bool = False) -> None:
+    name = flow.name.strip()
+    if not name or not flow.staging_directory or not flow.destination_directory:
+        raise ValueError("Podaj nazwę oraz wybierz katalog staging i katalog docelowy.")
+    config = read_config(path)
+    if not flow.staging_device_id.startswith("disk:") or not any(
+        device.get("id") == flow.staging_device_id and device.get("type") == "staging"
+        for device in config_devices(config)
+    ):
+        raise ValueError("Wybierz zapisany dysk lokalny.")
+
+    flows = config_sort_flows(config)
+    if editing:
+        entry = next((item for item in flows if item.get("id") == flow.id), None)
+        if entry is None:
+            raise ValueError("Tego sortowania nie ma już w konfiguracji.")
+    else:
+        entry = {}
+        flows.append(entry)
+    entry.update({
+        "id": flow.id,
+        "name": name,
+        "stagingDeviceId": flow.staging_device_id,
+        "stagingDirectory": flow.staging_directory,
+        "destinationDirectory": flow.destination_directory,
+        "method": flow.method.value,
+    })
+    config["sortFlows"] = flows
+    write_config(path, config)
+
+
+def remove_sort_flow(path: Path, identifier: str) -> None:
+    config = read_config(path)
+    flows = config_sort_flows(config)
+    remaining = [item for item in flows if item.get("id") != identifier]
+    if len(remaining) != len(flows):
+        config["sortFlows"] = remaining
         write_config(path, config)

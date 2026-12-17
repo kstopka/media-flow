@@ -8,6 +8,7 @@ from .device_form import build_device_form
 from .home import confirm_removal, refresh_home
 from .import_view import build_import_view
 from .initialization import build_devices_page
+from .sorting_view import build_sorting_view
 
 # Funkcja dopasowująca rozmiar okna do monitora, na którym się znajduje
 def size_window_for_monitor(window: Gtk.ApplicationWindow) -> None:
@@ -53,10 +54,12 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     home.add_named(home_devices, "devices")
     initialization = Gtk.Stack()
     import_view = build_import_view(window, path)
+    sorting_view = build_sorting_view(window, path)
     config_view, refresh_config = build_config_view(path)
     stack.add_titled(home, "home", "Główna")
     stack.add_titled(initialization, "initialization", "Inicjalizacja")
     stack.add_titled(import_view, "import", "Import")
+    stack.add_titled(sorting_view, "sorting", "Sortowanie")
     stack.add_titled(config_view, "config", "Config")
     # Funkcja wyświetlająca formularz urządzenia w wybranej stronie stosu
     def show_device_form(page: Gtk.Stack, device: Device, on_saved: Callable[[], None]) -> None:
