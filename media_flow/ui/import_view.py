@@ -1,6 +1,9 @@
 from collections.abc import Callable
 from datetime import datetime
+from math import ceil
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from uuid import uuid4
 
 from ..config import (
@@ -18,6 +21,7 @@ from .background import load_in_background
 from .device_list import highlight_available, list_sections
 from .folder_picker import choose_android_folder, choose_local_folder
 from .import_device_picker import build_import_device_picker
+from .window_size import size_window_for_monitor
 
 
 def format_size(size: int) -> str:
@@ -31,6 +35,21 @@ def format_size(size: int) -> str:
             smaller = remainder // (divisor // 1_000)
             return f"{whole} {unit} {smaller} {smaller_unit}" if smaller else f"{whole} {unit}"
     return f"{size} B"
+
+
+def estimate_copy_time(copied: int, total: int, elapsed: float) -> str:
+    if copied >= total:
+        return "0 s"
+    if copied == 0 or elapsed < 1:
+        return "obliczanie…"
+    seconds = ceil((total - copied) * elapsed / copied)
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    if hours:
+        return f"{hours} godz. {minutes} min"
+    if minutes:
+        return f"{minutes} min {seconds} s"
+    return f"{seconds} s"
 
 
 def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callable[[set[str]], None]]:
@@ -261,6 +280,7 @@ def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callab
     def start_import(flow: dict) -> None:
         dialog = Gtk.Window(title=f"Import — {flow['name']}", transient_for=window, modal=True)
         dialog.set_default_size(420, -1)
+        dialog.connect_after("realize", size_window_for_monitor, 0.6)
         dialog.set_deletable(False)
         content = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -278,9 +298,21 @@ def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callab
         )
         result_scroll.set_child(result)
         content.append(result_scroll)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        cancel_requested = Event()
+        cancel_import = Gtk.Button(label="Anuluj", visible=False)
         close = Gtk.Button(label="Zamknij", halign=Gtk.Align.END, sensitive=False)
         close.connect("clicked", lambda button: dialog.destroy())
-        content.append(close)
+        buttons.append(cancel_import)
+        buttons.append(close)
+        content.append(buttons)
+
+        def request_cancel(button: Gtk.Button) -> None:
+            cancel_requested.set()
+            button.set_sensitive(False)
+            status.set_text("Anulowanie po zakończeniu bieżącego pliku…")
+
+        cancel_import.connect("clicked", request_cancel)
 
         def show_result(message: str) -> None:
             spinner.stop()
@@ -328,10 +360,15 @@ def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callab
             ])
 
             def show_progress(count: int, copied: int, current: str) -> None:
-                result.set_text(
-                    f"{count} / {analysis.file_count} plików\n"
-                    f"{format_size(copied)} / {format_size(total_bytes)}\n{current}"
-                )
+                lines = [
+                    f"{count} / {analysis.file_count} plików",
+                    f"{format_size(copied)} / {format_size(total_bytes)}",
+                ]
+                if not cancel_requested.is_set():
+                    remaining = estimate_copy_time(copied, total_bytes, monotonic() - copy_started)
+                    lines.append(f"Szacowany czas do końca kopiowania: {remaining}")
+                lines.append(current)
+                result.set_text("\n".join(lines))
 
             def report_progress(count: int, copied: int, current: str) -> None:
                 GLib.idle_add(show_progress, count, copied, current)
@@ -381,10 +418,18 @@ def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callab
                 result.set_text(copied_summary)
                 load_in_background(lambda: check_import_metadata(analysis), finish_metadata)
 
-            def finish_copy(_result: None, error: str) -> None:
-                if error:
+            def finish_copy(copied_files: int | None, error: str) -> None:
+                cancel_import.set_visible(False)
+                if copied_files is None:
                     status.set_text("Błąd importu")
                     show_result("\n".join([error, *comparison_summary]))
+                    return
+                if cancel_requested.is_set():
+                    status.set_text("Import anulowany")
+                    show_result("\n".join([
+                        f"Skopiowano {copied_files} z {analysis.file_count} plików.",
+                        *comparison_summary,
+                    ]))
                     return
                 start_metadata_review()
 
@@ -393,8 +438,10 @@ def build_import_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callab
                 return
 
             status.set_text("Kopiowanie plików…")
+            cancel_import.set_visible(True)
+            copy_started = monotonic()
             show_progress(0, 0, analysis.files[0].destination.name)
-            load_in_background(lambda: copy_import(flow, analysis, report_progress), finish_copy)
+            load_in_background(lambda: copy_import(flow, analysis, report_progress, cancel_requested), finish_copy)
 
         def finish_validation(errors: list[str] | None, unexpected_error: str) -> None:
             if errors is None:

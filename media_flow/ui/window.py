@@ -3,7 +3,7 @@ from pathlib import Path
 
 from ..devices.availability import available_device_ids
 from ..devices.model import Device
-from . import Gdk, GLib, Gtk
+from . import GLib, Gtk
 from .archive_view import build_archive_view
 from .background import load_in_background
 from .config_view import build_config_view
@@ -12,28 +12,7 @@ from .home import confirm_removal, refresh_home
 from .import_view import build_import_view
 from .initialization import build_devices_page
 from .sorting_view import build_sorting_view
-
-# Funkcja dopasowująca rozmiar okna do monitora, na którym się znajduje
-def size_window_for_monitor(window: Gtk.ApplicationWindow) -> None:
-    surface = window.get_surface()
-    display = window.get_display()
-    monitors = display.get_monitors()
-    monitor = display.get_monitor_at_surface(surface) or monitors.get_item(0)
-    # Funkcja pomocnicza do zastosowania wysokości okna w zależności od monitora
-    def apply_height(monitor: Gdk.Monitor) -> None:
-        width, _ = window.get_default_size()
-        window.set_default_size(width, round(monitor.get_geometry().height * 0.8))
-
-    if monitor is not None:
-        apply_height(monitor)
-
-    if monitors.get_n_items() > 1:
-        # Obsługa zmiany monitora, aby dostosować wysokość okna
-        def on_enter_monitor(surface: Gdk.Surface, monitor: Gdk.Monitor) -> None:
-            surface.disconnect(handler)
-            apply_height(monitor)
-
-        handler = surface.connect("enter-monitor", on_enter_monitor)
+from .window_size import size_window_for_monitor
 
 # Funkcja budująca główne okno aplikacji Media Flow
 def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWindow:
@@ -45,7 +24,7 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     """)
     Gtk.StyleContext.add_provider_for_display(window.get_display(), styles, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     window.set_default_size(600, 400)
-    window.connect_after("realize", size_window_for_monitor)
+    window.connect_after("realize", size_window_for_monitor, 0.8)
     layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     window.set_child(layout)
     # Tworzenie stosu i nawigacji dla głównych sekcji aplikacji

@@ -2,6 +2,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 from shutil import disk_usage
+from threading import Event
 from time import monotonic
 
 from .devices.adb import open_android_file
@@ -55,9 +56,10 @@ def copy_import(
     flow: dict,
     analysis: ImportAnalysis,
     progress: Callable[[int, int, str], None],
-) -> None:
-    if not analysis.files:
-        return
+    cancel_requested: Event,
+) -> int:
+    if not analysis.files or cancel_requested.is_set():
+        return 0
 
     staging = _mounted_staging(flow, analysis)
     missing = analysis.total_bytes - disk_usage(staging).free
@@ -72,6 +74,8 @@ def copy_import(
     copied_bytes = 0
     last_update = float("-inf")
     for index, file in enumerate(analysis.files):
+        if cancel_requested.is_set():
+            return index
         name = str(file.destination.relative_to(staging))
 
         def report(current_bytes: int) -> None:
@@ -89,3 +93,4 @@ def copy_import(
         except (OSError, ValueError) as error:
             raise OSError(f"Nie udało się skopiować „{name}”.\n{error}") from error
         copied_bytes += file.size
+    return analysis.file_count
