@@ -43,7 +43,7 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     initialization = Gtk.Stack()
     import_view, update_import_availability = build_import_view(window, path)
     sorting_view = build_sorting_view(window, path)
-    archive_view = build_archive_view(window, path)
+    archive_view, update_archive_availability = build_archive_view(window, path)
     config_view, refresh_config = build_config_view(path)
     stack.add_titled(home, "home", "Główna")
     stack.add_titled(initialization, "initialization", "Inicjalizacja")
@@ -86,10 +86,11 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
         if home.get_visible_child_name() == "devices":
             render_home()
         update_import_availability(available_ids)
+        update_archive_availability(available_ids)
 
     def scan_availability() -> bool:
         nonlocal availability_pending
-        if not availability_pending and stack.get_visible_child_name() in {"home", "import"}:
+        if not availability_pending and stack.get_visible_child_name() in {"home", "import", "archive"}:
             availability_pending = True
             load_in_background(available_device_ids, finish_availability)
         return GLib.SOURCE_CONTINUE
@@ -117,7 +118,7 @@ def build_window(application: Gtk.Application, path: Path) -> Gtk.ApplicationWin
     # Funkcja odświeżająca zawartość aktywnej zakładki w stosie
     def refresh_tab(stack: Gtk.Stack, prop) -> None:
         active = stack.get_visible_child_name()
-        if active in {"home", "import"} and window.get_mapped():
+        if active in {"home", "import", "archive"} and window.get_mapped():
             scan_availability()
         if active == "home" and home.get_visible_child_name() == "devices":
             render_home()

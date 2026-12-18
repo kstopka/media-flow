@@ -17,15 +17,15 @@ Aplikacja kopiuje pliki z wybranego katalogu na dysku lokalnym na jeden lub dwa 
 - [x] Na początku kolejnej analizy usunięcie pustych podkatalogów `errors` i samego katalogu, jeżeli jest pusty.
 - [x] Podsumowanie analizy z liczbą plików, wolnym miejscem, konfliktami i informacjami o niedostępnych dyskach.
 
-## TODO — pełny przebieg archiwizacji
+## Zaimplementowane kroki — pełny przebieg archiwizacji
 
-- [ ] Aktywować przycisk **Archiwizuj**. Pełny przebieg rozpoczyna się od walidacji i ponownej analizy.
-- [ ] Kopiować brakujące pliki według osobnej listy dla każdego dysku, obsługując dyski po kolei.
-- [ ] Tworzyć brakujące katalogi i zachowywać strukturę względną, nazwy, zawartość, osadzone metadane oraz `mtime` plików. Pliki źródłowe pozostają na dysku lokalnym.
-- [ ] Weryfikować rozmiar każdej ukończonej kopii co do bajta. Błąd na jednym dysku nie blokuje archiwizacji na drugim.
-- [ ] Pokazywać aktualny dysk i plik, liczbę ukończonych kopii, rozmiar oraz szacowany czas pozostały do końca kopiowania.
-- [ ] Dodać przycisk **Anuluj**, który zatrzymuje przebieg po dokończeniu bieżącego pliku.
-- [ ] Synchronizować zmiany na każdym użytym dysku przez `sync -f` i pokazywać końcowe podsumowanie.
+- [x] Przycisk **Archiwizuj** rozpoczyna pełny przebieg od walidacji i ponownej analizy.
+- [x] Kopiowanie brakujących plików według osobnej listy dla każdego dysku, z obsługą dysków po kolei.
+- [x] Tworzenie brakujących katalogów oraz zachowanie struktury względnej, nazw, zawartości, osadzonych metadanych i `mtime` plików. Pliki źródłowe pozostają na dysku lokalnym.
+- [x] Weryfikacja rozmiaru każdej ukończonej kopii co do bajta. Błąd na jednym dysku pozwala kontynuować archiwizację na drugim.
+- [x] Wyświetlanie aktualnego dysku i pliku, liczby ukończonych kopii, rozmiaru oraz szacowanego czasu pozostałego do końca kopiowania na aktualny dysk.
+- [x] Przycisk **Anuluj** zatrzymuje przebieg po dokończeniu bieżącego pliku.
+- [x] Synchronizacja zmian na każdym użytym dysku przez `sync -f` oraz końcowe podsumowanie.
 
 Przycisk **Sprawdź** nadal służy wyłącznie do walidacji i analizy. Archiwizacja obejmuje wszystkie zwykłe pliki w wybranym drzewie katalogów, bez progu daty i filtrowania rozszerzeń.
 

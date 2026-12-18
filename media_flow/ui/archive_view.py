@@ -1,21 +1,23 @@
 from collections.abc import Callable
 from pathlib import Path
+from threading import Event
 from uuid import uuid4
 
 from ..archive_analysis import ArchiveAnalysis, ArchiveValidation, analyze_archive, validate_archive
+from ..archive_copy import ArchiveCopyResult, ArchiveProgress, copy_archive
 from ..archive_flow import ArchiveFlow, ArchiveLocation
 from ..config import config_archive_flows, config_devices, read_config, remove_archive_flow, save_archive_flow
 from ..devices.disks import device_mounts
 from . import Gio, GLib, Gtk
 from .background import load_in_background
-from .device_list import list_sections
+from .device_list import highlight_available, list_sections
 from .folder_picker import choose_local_folder
 from .import_device_picker import build_import_device_picker
-from .import_view import format_size
+from .import_view import estimate_copy_time, format_size
 from .window_size import size_window_for_monitor
 
 
-def build_archive_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
+def build_archive_view(window: Gtk.Window, path: Path) -> tuple[Gtk.Stack, Callable[[set[str]], None]]:
     view = Gtk.Stack()
     overview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     add = Gtk.Button(label="Dodaj", halign=Gtk.Align.START, margin_top=16, margin_start=16)
@@ -24,6 +26,8 @@ def build_archive_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
     flows_view = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
     overview.append(flows_view)
     view.add_named(overview, "overview")
+    available_ids: set[str] = set()
+    flow_rows: list[tuple[Gtk.ListBoxRow, str, set[str]]] = []
 
     def show_overview() -> None:
         view.set_visible_child_name("overview")
@@ -64,6 +68,7 @@ def build_archive_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
         dialog.choose(window, None, finish)
 
     def refresh_flows() -> None:
+        flow_rows.clear()
         sections = list_sections(flows_view)
         try:
             flows = config_archive_flows(read_config(path))
@@ -80,26 +85,66 @@ def build_archive_view(window: Gtk.Window, path: Path) -> Gtk.Stack:
             row = Gtk.Box(spacing=12, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
             row.append(Gtk.Label(label=flow["name"], xalign=0, wrap=True, hexpand=True))
             check = Gtk.Button(label="Sprawdź", valign=Gtk.Align.CENTER)
-            archive = Gtk.Button(label="Archiwizuj", valign=Gtk.Align.CENTER, sensitive=False)
+            archive = Gtk.Button(label="Archiwizuj", valign=Gtk.Align.CENTER)
             edit = Gtk.Button(label="Edytuj", valign=Gtk.Align.CENTER)
             remove = Gtk.Button(label="Usuń", valign=Gtk.Align.CENTER)
-            check.connect("clicked", lambda button, entry=flow: _start_archive_check(window, path, entry))
+            check.connect("clicked", lambda button, entry=flow: _start_archive(window, path, entry, check_only=True))
+            archive.connect("clicked", lambda button, entry=flow: _start_archive(window, path, entry, check_only=False))
             edit.connect("clicked", lambda button, entry=flow: show_form(entry))
             remove.connect("clicked", lambda button, entry=flow: confirm_removal(entry))
             row.append(check)
             row.append(archive)
             row.append(edit)
             row.append(remove)
-            rows.append(Gtk.ListBoxRow(child=row, activatable=False))
+            item = Gtk.ListBoxRow(child=row, activatable=False)
+            source_id = flow.get("sourceDeviceId", "")
+            destination_ids = {location["deviceId"] for location in flow.get("destinations", [])}
+            flow_rows.append((item, source_id, destination_ids))
+            highlight_available(item, source_id in available_ids and not destination_ids.isdisjoint(available_ids))
+            rows.append(item)
         sections.append(rows)
+
+    def update_availability(identifiers: set[str]) -> None:
+        nonlocal available_ids
+        available_ids = identifiers
+        for row, source_id, destinations in flow_rows:
+            highlight_available(row, source_id in available_ids and not destinations.isdisjoint(available_ids))
 
     add.connect("clicked", lambda button: show_form())
     refresh_flows()
-    return view
+    return view, update_availability
 
 
-def _start_archive_check(window: Gtk.Window, path: Path, flow: dict) -> None:
-    dialog = Gtk.Window(title=f"Sprawdzanie archiwum — {flow['name']}", transient_for=window, modal=True, deletable=False)
+def _archive_summary(analysis: ArchiveAnalysis, copied: ArchiveCopyResult | None = None) -> str:
+    lines = [analysis.destination.name, str(analysis.destination.directory)]
+    lines.append(f"Pliki do skopiowania: {len(analysis.files)}")
+    skipped = analysis.skipped + (copied.skipped if copied is not None else 0)
+    lines.append(f"Pominięte pliki: {skipped}")
+    lines.append(f"Łączny rozmiar: {format_size(analysis.total_bytes)}")
+    if analysis.free_bytes is not None:
+        lines.append(f"Wolne miejsce przed kopiowaniem: {format_size(analysis.free_bytes)}")
+        if analysis.total_bytes > analysis.free_bytes:
+            lines.append(f"Za mało miejsca. Brakuje {format_size(analysis.total_bytes - analysis.free_bytes)}.")
+    if not analysis.ready:
+        lines.append("Dysk pominięty.")
+    if analysis.removed_empty_directories:
+        lines.append(f"Usunięto pustych katalogów errors: {analysis.removed_empty_directories}")
+    if analysis.moved_to_errors:
+        lines.append(f"Przeniesiono do errors: {len(analysis.moved_to_errors)}")
+        lines.extend(f"• {item}" for item in analysis.moved_to_errors)
+    lines.extend(f"• {problem}" for problem in analysis.errors)
+    if copied is not None and analysis.ready:
+        lines.append(f"Skopiowano: {copied.copied_files} plików ({format_size(copied.copied_bytes)})")
+        if copied.cancelled:
+            lines.append("Kopiowanie anulowane.")
+    if copied is not None:
+        lines.extend(f"• {problem}" for problem in copied.errors)
+    return "\n".join(lines)
+
+
+def _start_archive(window: Gtk.Window, path: Path, flow: dict, *, check_only: bool) -> None:
+    title = "Sprawdzanie archiwum" if check_only else "Archiwizacja"
+    dialog = Gtk.Window(title=f"{title} — {flow['name']}", transient_for=window, modal=True, deletable=False)
     dialog.set_default_size(420, -1)
     dialog.connect_after("realize", size_window_for_monitor, 0.6)
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -109,18 +154,31 @@ def _start_archive_check(window: Gtk.Window, path: Path, flow: dict) -> None:
     spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.START)
     result = Gtk.Label(xalign=0, wrap=True, selectable=True, valign=Gtk.Align.START)
     scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=result)
+    buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+    cancel_requested = Event()
+    cancel = Gtk.Button(label="Anuluj", visible=False)
     close = Gtk.Button(label="Zamknij", halign=Gtk.Align.END, sensitive=False)
     close.connect("clicked", lambda button: dialog.destroy())
     content.append(status)
     content.append(spinner)
     content.append(scroll)
-    content.append(close)
+    buttons.append(cancel)
+    buttons.append(close)
+    content.append(buttons)
+
+    def request_cancel(button: Gtk.Button) -> None:
+        cancel_requested.set()
+        button.set_sensitive(False)
+        status.set_text("Anulowanie po zakończeniu bieżącej operacji…")
+
+    cancel.connect("clicked", request_cancel)
 
     def show_result(title: str, message: str) -> None:
         status.set_text(title)
         result.set_text(message)
         spinner.stop()
         spinner.set_visible(False)
+        cancel.set_visible(False)
         close.set_sensitive(True)
         dialog.set_deletable(True)
 
@@ -138,25 +196,49 @@ def _start_archive_check(window: Gtk.Window, path: Path, flow: dict) -> None:
                 sections.append(f"Nie udało się przeprowadzić analizy.\n{error}")
                 show_result("Błąd analizy", "\n\n".join(sections))
                 return
-            for analysis in analyses:
-                lines = [analysis.destination.name, str(analysis.destination.directory)]
-                lines.append(f"Pliki do skopiowania: {len(analysis.files)}")
-                lines.append(f"Pominięte pliki: {analysis.skipped}")
-                lines.append(f"Łączny rozmiar: {format_size(analysis.total_bytes)}")
-                if analysis.free_bytes is not None:
-                    lines.append(f"Wolne miejsce: {format_size(analysis.free_bytes)}")
-                    if analysis.total_bytes > analysis.free_bytes:
-                        lines.append(f"Za mało miejsca. Brakuje {format_size(analysis.total_bytes - analysis.free_bytes)}.")
-                if not analysis.ready:
-                    lines.append("Dysk pominięty.")
-                if analysis.removed_empty_directories:
-                    lines.append(f"Usunięto pustych katalogów errors: {analysis.removed_empty_directories}")
-                if analysis.moved_to_errors:
-                    lines.append(f"Przeniesiono do errors: {len(analysis.moved_to_errors)}")
-                    lines.extend(f"• {item}" for item in analysis.moved_to_errors)
-                lines.extend(f"• {problem}" for problem in analysis.errors)
-                sections.append("\n".join(lines))
-            show_result("Analiza zakończona", "\n\n".join(sections))
+            sections.extend(_archive_summary(analysis) for analysis in analyses)
+            if check_only:
+                show_result("Analiza zakończona", "\n\n".join(sections))
+                return
+
+            def show_progress(progress: ArchiveProgress) -> None:
+                if progress.syncing:
+                    status.set_text(f"Zapisywanie na dysk — {progress.disk}…")
+                    result.set_text(f"Skopiowano {progress.copied_files} plików ({format_size(progress.copied_bytes)}).")
+                    return
+                elif not cancel_requested.is_set():
+                    status.set_text(f"Kopiowanie — {progress.disk}…")
+                lines = [
+                    f"{progress.copied_files} / {progress.file_count} plików",
+                    f"{format_size(progress.copied_bytes)} / {format_size(progress.total_bytes)}",
+                ]
+                if not cancel_requested.is_set():
+                    remaining = estimate_copy_time(progress.copied_bytes, progress.total_bytes, progress.elapsed)
+                    lines.append(f"Szacowany czas do końca kopiowania na ten dysk: {remaining}")
+                if progress.current:
+                    lines.append(progress.current)
+                result.set_text("\n".join(lines))
+
+            def report_progress(progress: ArchiveProgress) -> None:
+                GLib.idle_add(show_progress, progress)
+
+            def finish_copy(results: list[ArchiveCopyResult] | None, error: str) -> None:
+                if results is None:
+                    show_result("Błąd archiwizacji", "\n\n".join([*sections, error]))
+                    return
+                summary = [*validation.errors, *(_archive_summary(item.analysis, item) for item in results)]
+                if cancel_requested.is_set():
+                    title = "Archiwizacja anulowana"
+                elif validation.errors or any(not item.analysis.ready or item.analysis.errors or item.errors for item in results):
+                    title = "Archiwizacja zakończona z błędami"
+                else:
+                    title = "Archiwizacja zakończona"
+                show_result(title, "\n\n".join(summary))
+
+            status.set_text("Kopiowanie plików…")
+            result.set_text("\n\n".join(sections))
+            cancel.set_visible(any(item.ready and item.files for item in analyses))
+            load_in_background(lambda: copy_archive(validation, analyses, report_progress, cancel_requested), finish_copy)
 
         status.set_text("Analiza plików…")
         result.set_text("\n".join(validation.errors))

@@ -102,8 +102,8 @@ def validate_archive(path: Path, flow: dict) -> ArchiveValidation:
     return ArchiveValidation(source, destinations, errors)
 
 
-def _check_available(directory: ArchiveDirectory, mounts: dict[str, list[str]]) -> None:
-    folder = folder_on_device(directory.directory, mounts.get(directory.device_id, []))
+def check_archive_available(directory: ArchiveDirectory, mounts: list[str]) -> None:
+    folder = folder_on_device(directory.directory, mounts)
     if folder is None or folder != directory.directory or folder.stat().st_dev != directory.filesystem:
         raise ValueError(f"Urządzenie „{directory.name}” jest niedostępne.")
 
@@ -142,19 +142,19 @@ def analyze_archive(validation: ArchiveValidation) -> list[ArchiveAnalysis]:
     if not validation.destinations:
         return []
     mounts = {disk.id: list(disk.mounts) for disk in list_disks()}
-    _check_available(validation.source, mounts)
+    check_archive_available(validation.source, mounts.get(validation.source.device_id, []))
     sources = []
     for entry in local_files(validation.source.directory):
         metadata = entry.stat(follow_symlinks=False)
         if S_ISREG(metadata.st_mode):
             sources.append((Path(entry.path), metadata))
-    _check_available(validation.source, mounts)
+    check_archive_available(validation.source, mounts.get(validation.source.device_id, []))
 
     analyses = []
     for target in validation.destinations:
         result = ArchiveAnalysis(target)
         try:
-            _check_available(target, mounts)
+            check_archive_available(target, mounts.get(target.device_id, []))
             _analyze_target(validation.source, sources, result)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             result.ready = False
